@@ -73,7 +73,36 @@
 
 ---
 
-## 安装
+## 一键安装 / 一键卸载（推荐）
+
+在 OpenWrt 设备上，一条命令安装（自动识别架构、国内加速自动回退）：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/install.sh | sh
+```
+
+一条命令卸载（默认保留配置与备份，`--purge` 彻底清除）：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/uninstall.sh | sh
+sh uninstall.sh --purge      # 可选：连备份和配置一起删
+```
+
+install.sh 要点：
+
+- 自动从 `/proc/cpuinfo` / `uname -m` / `/etc/openwrt_release` 识别架构，从 Release 选对应 ipk；
+- **国内访问**：先直连 GitHub，失败后依次切换 ghproxy / ghfast / gh-proxy 等镜像，全部失败给出手动下载指引；
+- 支持 `--repo` / `--tag` / `--arch` / `--mirror`（自定义镜像）/ `--no-mirror` / `--yes`；
+- 网络实在不通时，手动下载 ipk 后离线安装：`sh install.sh --local ./a.ipk ./b.ipk`；
+- `--dry-run` 可只验证下载与解析、不调用 opkg。
+
+> **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk`（由 `.github/workflows/release.yml` 在打 tag 时自动构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。把上面 URL 里的 `<你的用户名>` 换成实际仓库所有者。
+
+**菜单位置**：LuCI → 网络 → PON/ONU 备份管理。
+
+---
+
+## 从源码编译安装
 
 把本目录放进 OpenWrt 源码树的 `package/`（两个包并列），然后：
 
@@ -82,12 +111,8 @@ make menuconfig   # Network → PON → pon-onu-backup, luci-app-pon-onu-backup
 make -j$(nproc)
 ```
 
-或在已有固件上，把两个目录作为 feed 添加后 `opkg install pon-onu-backup luci-app-pon-onu-backup`。
-
 依赖：`rust/host`（仅编译期）、`jshn`、`jsonfilter`、`luci-base`。
-插件依赖的 `airoha-pon-data` / `airoha-pon-debug` 来自上述两组上游软件包。
-
-菜单位置：**LuCI → 网络 → PON/ONU Backup**。
+插件依赖的 `airoha-pon-data` / `airoha-pon-debug` 来自两组上游软件包。
 
 ---
 
@@ -154,9 +179,11 @@ pon-onu-backup update install
 
 ## 自更新
 
-- 更新源来自 `/etc/config/pon-onu-backup` 的 `repo`（默认 `pbs05/openwrt-pon-onu-backup`）。
+- 更新源来自 `/etc/config/pon-onu-backup` 的 `repo`（默认 `pbs05/openwrt-pon-onu-backup`，发布前请改成你的仓库）。
 - 通过系统 HTTPS 下载器（`uclient-fetch` / `wget` / `curl`）读取 GitHub Releases。
-- 仅当远端版本（去除 `v` 前缀后按 版本号比较）高于当前版本才安装。
+- **国内访问**：先直连 GitHub，失败后按 `mirror` 项依次切换加速镜像（内置 ghproxy / ghfast / gh-proxy）。在 `/etc/config/pon-onu-backup` 设 `option mirror 'https://你的镜像/https://github.com/'` 可自定义，设为 `direct` 关闭镜像。
+- LuCI「在线更新」区的 **检查更新 / 安装更新** 两个按钮即调用此功能，无需命令行。
+- 仅当远端版本（去除 `v` 前缀后按版本号比较）高于当前版本才安装。
 - 下载 `.ipk` 后校验 GitHub 公布的 `sha256:` 摘要和文件大小，再用 `opkg install --force-reinstall` 安装。
 - 一次更新会安装 Release 里的**全部 `.ipk`**（CLI 包 + LuCI 包），避免只更新一半。
 - 没有公布 SHA-256 的资产一律拒绝安装。
@@ -175,7 +202,7 @@ pon-onu-backup update install
 
 ## 验证
 
-Rust 核心有 54 个单元测试，覆盖备份/恢复往返、失败回滚、完整性校验、UCI 解析（含带空格的值与匿名 section）、一键配置、状态采集与版本比较。
+Rust 核心有 56 个单元测试，覆盖备份/恢复往返、失败回滚、完整性校验、UCI 解析（含带空格的值与匿名 section）、一键配置、状态采集、镜像拼接/回退与版本比较。
 
 真实二进制的端到端验证（隔离根目录，跑的是与固件中相同的二进制）：
 
