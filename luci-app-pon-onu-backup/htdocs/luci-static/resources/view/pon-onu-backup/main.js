@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+'use strict';
+'require dom';
+'require fs';
+'require ui';
+'require view';
+
+/*
+ * LuCI frontend for pon-onu-backup.
+ *
+ * Layout, top to bottom, mirroring the real workflow:
+ *   1. Live PON status (refreshable)    - see what the link is doing
+ *   2. One-click internet setup         - configure SN/LOID/VLAN/PPPoE
+ *   3. Link control & diagnostics       - restart link, download debug bundle
+ *   4. Backup / restore                 - save and roll back the whole setup
+ *   5. Online self-update               - keep the tool current
+ *
+ * The Rust CLI prints one JSON object per command, so every action goes
+ * through fs.exec(CLI, args) and is parsed uniformly. Destructive actions
+ * always confirm first; failures are surfaced as notifications and never
+ * leave a button stuck in a busy state.
+ */
+
+var CLI = '/usr/sbin/pon-onu-backup';
+var BACKUP_DIR = '/tmp/pon-onu-backup';
+var UPLOAD_PATH = BACKUP_DIR + '/upload.tar.gz';
+var DEBUG_BUNDLE = '/tmp/pon-debug.tar.gz';
+var STYLESHEET = 'view/pon-onu-backup/style.css';
+
+/* ---------------------------------------------------------------- helpers */
+
+function run(args) {
+	return fs.exec(CLI, args).then(function(res) {
+		var reply;
+
+		if (res.stderr && res.stderr.trim())
+			console.warn('pon-onu-backup:', res.stderr.trim());
+
+		try {
+			reply = JSON.parse(res.stdout || '{}');
+		} catch (e) {
+			throw new Error(_('The backup tool returned an unreadable response.'));
+		}
+
+		if (res.code !== 0 || reply.ok === false)
+			throw new Error(reply.error || _('Operation failed.'));
+
+		return reply;
+	});
+}
+
+/* An optional probe must never block the rest of the page from rendering. */
+function optional(args, fallback) {
+	return run(args).catch(function() { return fallback; });
+}
+
+function ensureStylesheet() {
+	var href;
+
+	if (document.querySelector('link[data-pon-backup-stylesheet]'))
+		return;
+
+	href = (typeof L.resource == 'function') ? L.resource(STYLESHEET) : null;
+
+	if (!href)
+		href = ((L.env && L.env.base_url) || '/luci-static/resources') + '/' + STYLESHEET;
+
+	document.head.appendChild(E('link', {
+		'rel': 'stylesheet',
+		'href': href,
+		'data-pon-backup-stylesheet': ''
+	}));
+}
+
+function formatSize(bytes) {
+	var units = [ 'B', 'KiB', 'MiB', 'GiB' ];
+	var size = Number(bytes) || 0;
+	var unit = 0;
+
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit++;
+	}
+
+	return '%s %s'.format(size >= 10 || unit === 0 ? size.toFixed(0) : size.toFixed(1), units[unit]);
+}
+
+function formatDate(epoch) {
+	if (!epoch)
+		return _('unknown');
+
+	try {
+		return new Date(epoch * 1000).toLocaleString();
+	} catch (e) {
+		return String(epoch);
+	}
+}
+
+function notify(message, type) {
+	ui.addNotification(null, E('p', {}, message), type || 'info');
+}
+
+function busy(button, state) {
+	if (!button)
+		return;
+	button.disabled = !!state;
+	button.classList[state ? 'add' : 'remove']('spinning');
+}
+
+function labelForTarget(name) {
+	switch (name) {
+	case 'pon': return _('PON plugins (pbs05)');
+	case 'onu': return _('ONU plugins (naoki66)');
+	case 'all': return _('PON + ONU');
+	default: return name || _('unknown');
+	}
+}
+
+function downloadBlob(path, filename) {
+	return fs.read_direct(path, 'blob').then(function(blob) {
+		var url = window.URL.createObjectURL(blob);
+		var link = document.createElement('a');
+
+		link.style.display = 'none';
+		link.href = url;
+		link.download = filename;
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		window.URL.revokeObjectURL(url);
+	});
+}
+
+function isOn(value) {
+	return value === true || value === 'true' || value === 1 || value === '1' || value === 'up' || value === 'ok';
+}
+
+/* ------------------------------------------------------- status rendering */
+
+function modeText(mode) {
+	switch (mode) {
+	case 'gpon': return 'GPON';
+	case 'xgpon': return 'XG-PON';
+	case 'xgspon': return 'XGS-PON';
+	case 'epon-1g': return 'EPON 1G/1G';
+	case 'epon-10g-1g': return '10G-EPON 10G/1G';
+	case 'epon-10g-10g': return '10G-EPON 10G/10G';
+	case 'none': return _('not active');
+	default: return mode || '-';
+	}
+}
+
+function fixed(value, unit, digits) {
+	if (value === undefined || value === null || value === '')
+		return null;
+	var num = Number(value);
+	if (isNaN(num))
+		return String(value) + (unit || '');
+	return num.toFixed(digits == null ? 2 : digits) + (unit || '');
+}
+
+/*
+ * `ponctl status --json` returns a grouped snapshot:
+ *   { schema_version, line:{}, frontend:{}, registration:{}, datapath:{}, counters:{} }
+ * while `pondctl status --line X` returns a flat object. Read from the real
+ * groups, not from the top level, or every row ends up empty.
+ */
+function statusRows(detail, status) {
+	var rows = [];
+	var ponctl = (detail && detail.ponctl) || {};
+	var pondctl = (detail && detail.pondctl) || {};
+	var line = ponctl.line || {};
+	var frontend = ponctl.frontend || {};
+	var datapath = ponctl.datapath || {};
+
+	function row(label, value, severity) {
+		return E('tr', {}, [
+			E('td', { 'class': 'left' }, label),
+			E('td', { 'class': severity ? ('pon-sev-' + severity) : '' }, String(value == null ? '-' : value))
+		]);
+	}
+
+	rows.push(row(_('Tool version'), status.version || '-'));
+	rows.push(row(_('PON device'), detail ? detail.device : '-'));
+	rows.push(row(_('Line'), detail ? detail.line : '-'));
+
+	if (ponctl.error) {
+		rows.push(row(_('Link status'), ponctl.error, 'error'));
+	}
+	else if (!ponctl.line) {
+		rows.push(row(_('Link status'), _('Invalid status response'), 'warn'));
+	}
+	else {
+		var active = line.active_mode;
+		if (active === 'none')
+			active = '';
+		var configured = line.configured_mode || '';
+		var up = !!active;
+		rows.push(row(_('Link status'), up ? _('up') : _('down'), up ? 'ok' : 'warn'));
+		rows.push(row(_('Line mode'), modeText(active || configured)));
+		if (line.mode_pending === true)
+			rows.push(row(_('Mode change pending'), _('yes'), 'warn'));
+		if (line.optical_signal !== undefined)
+			rows.push(row(_('Optical signal'), isOn(line.optical_signal) ? _('yes') : _('no'),
+				isOn(line.optical_signal) ? 'ok' : 'error'));
+	}
+
+	if (frontend.error)
+		rows.push(row(_('Optical module'), frontend.error, 'warn'));
+	if (frontend.rx_power_dbm !== undefined)
+		rows.push(row(_('RX power'), fixed(frontend.rx_power_dbm, ' dBm', 2)));
+	if (frontend.tx_power_dbm !== undefined)
+		rows.push(row(_('TX power'), fixed(frontend.tx_power_dbm, ' dBm', 2)));
+	if (frontend.temperature_celsius !== undefined)
+		rows.push(row(_('Temperature'), fixed(frontend.temperature_celsius, ' °C', 1)));
+
+	if (datapath.data_path_configured !== undefined)
+		rows.push(row(_('Data path'), isOn(datapath.data_path_configured) ? _('up') : _('down'),
+			isOn(datapath.data_path_configured) ? 'ok' : 'error'));
+
+	if (pondctl.error) {
+		rows.push(row(_('Authentication'), pondctl.error, 'warn'));
+	}
+	else {
+		var auth = pondctl.authentication_meaning || pondctl.authentication_status;
+		if (auth !== undefined)
+			rows.push(row(_('Authentication'), auth, isOn(auth) ? 'ok' : 'warn'));
+		if (pondctl.loid_configured !== undefined)
+			rows.push(row(_('LOID configured'), isOn(pondctl.loid_configured) ? _('yes') : _('no'),
+				isOn(pondctl.loid_configured) ? 'ok' : 'warn'));
+	}
+
+	var idTargets = (status.identity_targets || []).map(function(t) { return t.id; });
+	rows.push(row(_('Board identity targets'), idTargets.length ? idTargets.join(', ') : _('none declared')));
+
+	return E('table', { 'class': 'table pon-status-table' }, rows);
+}
+
+/* ------------------------------------------------------------------ view */
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			run([ 'status' ]),
+			run([ 'link', 'status' ]),
+			run([ 'list' ]),
+			optional([ 'update', 'check' ], null)
+		]).then(function(results) {
+			return {
+				status: results[0],
+				detail: results[1].detail,
+				list: results[2],
+				update: results[3] && results[3].update
+			};
+		});
+	},
+
+	render: function(state) {
+		var self = this;
+		var status = state.status || {};
+		var backups = (state.list && state.list.backups) || [];
+		var update = state.update;
+
+		ensureStylesheet();
+		this.state = state;
+
+		return E('div', { 'class': 'pon-backup' }, [
+			E('h2', {}, _('PON / ONU one-click manager')),
+			E('p', { 'class': 'cbi-section-descr' },
+				_('Configure internet access, watch the live link, back up and restore the whole setup, and update the tool online.')),
+
+			/* 1. Live status */
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Live PON status')),
+				E('div', { 'id': 'pon-live-status' }, statusRows(state.detail, status)),
+				E('div', { 'class': 'cbi-page-actions' },
+					E('button', {
+						'class': 'cbi-button',
+						'id': 'pon-status-refresh',
+						'click': ui.createHandlerFn(self, 'handleRefreshStatus')
+					}, [ _('Refresh status') ]))
+			]),
+
+			/* 2. One-click setup */
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('One-click internet setup')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Enter the values from your ISP. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, configures the PPPoE WAN, then restarts the PON link. Original files are saved under /tmp before any change.')),
+				this.renderProvisionForm()
+			]),
+
+			/* 3. Link control & diagnostics */
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Link control & diagnostics')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Restart the PON link when the operator requires it, or download a diagnostic bundle for support.')),
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', {
+						'class': 'cbi-button cbi-button-action',
+						'id': 'pon-link-restart',
+						'click': ui.createHandlerFn(self, 'handleRestartLink')
+					}, [ _('Restart PON link') ]),
+					E('button', {
+						'class': 'cbi-button',
+						'id': 'pon-diagnose',
+						'click': ui.createHandlerFn(self, 'handleDiagnose')
+					}, [ _('Collect diagnostics') ])
+				])
+			]),
+
+			/* 4. Backup / restore */
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Backup & restore')),
+				E('div', { 'class': 'pon-backup-row' }, [
+					E('label', {}, _('Plugin family')),
+					E('select', { 'id': 'pon-backup-target', 'class': 'cbi-input-select' }, [
+						E('option', { 'value': 'all' }, _('PON + ONU')),
+						E('option', { 'value': 'pon' }, _('PON plugins only')),
+						E('option', { 'value': 'onu' }, _('ONU plugins only'))
+					])
+				]),
+				E('div', { 'class': 'pon-backup-row' }, [
+					E('label', {}, _('Name (optional)')),
+					E('input', {
+						'type': 'text', 'id': 'pon-backup-name', 'class': 'cbi-input-text',
+						'placeholder': _('auto-generated')
+					})
+				]),
+				E('div', { 'class': 'cbi-page-actions' },
+					E('button', {
+						'class': 'cbi-button cbi-button-action', 'id': 'pon-backup-create',
+						'click': ui.createHandlerFn(self, 'handleCreate')
+					}, [ _('Create backup') ])),
+				E('div', { 'class': 'pon-backup-row' }, [
+					E('label', { 'for': 'pon-board-identity' }, _('Board identity')),
+					E('input', {
+						'type': 'checkbox', 'id': 'pon-board-identity', 'checked': true
+					}),
+					E('span', { 'class': 'cbi-section-descr' },
+						_('Include identity images when backing up and writing them back when restoring. Uncheck on a different device, or if the identity helper is unavailable.'))
+				]),
+				E('div', { 'id': 'pon-backup-list' }, this.renderBackupList(backups)),
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', {
+						'class': 'cbi-button', 'id': 'pon-backup-upload',
+						'click': ui.createHandlerFn(self, 'handleUpload')
+					}, [ _('Upload backup file') ]),
+					E('button', {
+						'class': 'cbi-button cbi-button-negative', 'id': 'pon-backup-restore-uploaded',
+						'click': ui.createHandlerFn(self, 'handleRestoreUploaded')
+					}, [ _('Restore uploaded file') ])
+				])
+			]),
+
+			/* 5. Online update */
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Online update')),
+				E('p', {}, '%s: %s / %s'.format(_('Version'),
+					update ? update.current : (status.version || '-'),
+					update ? update.latest : '-')),
+				update && update.notes
+					? E('pre', { 'class': 'pon-backup-notes' }, update.notes)
+					: E('p', {}, update ? _('No release notes published.')
+						: _('Could not check GitHub Releases. Check the network connection and try again.')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Domestic access: the updater tries the direct GitHub connection first, then falls back to several accelerators. Set "mirror" in /etc/config/pon-onu-backup to use your own, or to "direct" to disable them.')),
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', {
+						'class': 'cbi-button', 'id': 'pon-backup-check-update',
+						'click': ui.createHandlerFn(self, 'handleCheckUpdate')
+					}, [ _('Check for updates') ]),
+					E('button', {
+						'class': 'cbi-button cbi-button-action', 'id': 'pon-backup-install-update',
+						'click': ui.createHandlerFn(self, 'handleInstallUpdate')
+					}, [ _('Install update') ])
+				])
+			])
+		]);
+	},
+
+	/* ------------------------------ provisioning form ------------------- */
+	renderProvisionForm: function() {
+		function field(label, id, type, value, placeholder) {
+			return E('div', { 'class': 'pon-backup-row' }, [
+				E('label', { 'for': id }, label),
+				E('input', {
+					'type': type || 'text', 'id': id, 'class': 'cbi-input-text',
+					'value': value || '', 'placeholder': placeholder || ''
+				})
+			]);
+		}
+
+		var rows = [
+			field(_('Serial number (SN)'), 'prov-sn', 'text', '', 'ABCD12345678 or VEND12345678'),
+			field(_('LOID'), 'prov-loid', 'text', '', ''),
+			field(_('LOID password (optional)'), 'prov-loid-pass', 'password', '', ''),
+			field(_('Device ID (equipment ID)'), 'prov-equip', 'text', '', ''),
+			field(_('Device model (optional)'), 'prov-model', 'text', '', ''),
+			field(_('Hardware version'), 'prov-hw', 'text', '', 'V1.0'),
+			field(_('Software version'), 'prov-sw', 'text', '', 'V2.0'),
+			E('div', { 'class': 'pon-backup-row' }, [
+				E('label', { 'for': 'prov-mode' }, _('PON mode')),
+				E('select', { 'id': 'prov-mode', 'class': 'cbi-input-select' }, [
+					E('option', { 'value': '' }, _('Keep current')),
+					E('option', { 'value': 'xgpon' }, 'XG-PON'),
+					E('option', { 'value': 'xgspon' }, 'XGS-PON'),
+					E('option', { 'value': 'epon-10g-1g' }, '10G-EPON 10G/1G'),
+					E('option', { 'value': 'epon-10g-10g' }, '10G-EPON 10G/10G')
+				])
+			]),
+			field(_('PON uplink device'), 'prov-uplink', 'text', 'pon0', 'pon0'),
+			field(_('Internet VLAN ID (1-4094)'), 'prov-vlan', 'number', '', '100'),
+			field(_('PPPoE username'), 'prov-user', 'text', '', ''),
+			field(_('PPPoE password'), 'prov-pass', 'password', '', ''),
+			field(_('PPPoE MTU'), 'prov-mtu', 'number', '1492', '1492'),
+			E('div', { 'class': 'cbi-page-actions' },
+				E('button', {
+					'class': 'cbi-button cbi-button-action', 'id': 'provision-apply',
+					'click': ui.createHandlerFn(this, 'handleProvision')
+				}, [ _('Apply configuration and restart PON') ]))
+		];
+
+		return E('div', { 'class': 'pon-backup-provision' }, rows);
+	},
+
+	/* ------------------------------ backup list ------------------------- */
+	renderBackupList: function(backups) {
+		var self = this;
+
+		if (!backups.length)
+			return E('p', { 'class': 'cbi-section-descr' }, _('No backups found.'));
+
+		return E('table', { 'class': 'table' }, [
+			E('thead', {}, E('tr', {}, [
+				E('th', {}, _('File')), E('th', {}, _('Family')), E('th', {}, _('Created')),
+				E('th', {}, _('Size')), E('th', {}, _('Actions'))
+			])),
+			E('tbody', {}, backups.map(function(backup) {
+				var info = backup.info || {};
+				var name = backup.name;
+
+				return E('tr', {}, [
+					E('td', {}, name),
+					E('td', {}, labelForTarget(info.target)),
+					E('td', {}, formatDate(info.created_at)),
+					E('td', {}, formatSize(backup.size)),
+					E('td', {}, [
+						E('button', { 'class': 'cbi-button cbi-button-small', 'click': function() {
+							downloadBlob(BACKUP_DIR + '/' + name, name).catch(function(e) {
+								notify(_('Download failed: %s').format(e.message), 'danger');
+							});
+						} }, [ _('Download') ]),
+						' ',
+						E('button', { 'class': 'cbi-button cbi-button-small cbi-button-positive',
+							'click': ui.createHandlerFn(self, 'handleRestore', name, info.target) }, [ _('Restore') ]),
+						' ',
+						E('button', { 'class': 'cbi-button cbi-button-small cbi-button-negative',
+							'click': ui.createHandlerFn(self, 'handleDelete', name) }, [ _('Delete') ])
+					])
+				]);
+			}))
+		]);
+	},
+
+	/* Refresh only the status table, not the whole page. */
+	handleRefreshStatus: function(ev) {
+		var button = document.getElementById('pon-status-refresh');
+		var container = document.getElementById('pon-live-status');
+
+		busy(button, true);
+		return Promise.all([ run([ 'status' ]), run([ 'link', 'status' ]) ]).then(function(results) {
+			var status = results[0];
+			var detail = results[1].detail;
+
+			dom.content(container, statusRows(detail, status));
+			notify(_('Status refreshed.'), 'info');
+		}).catch(function(e) {
+			notify(_('Refresh failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	},
+
+	handleProvision: function(ev) {
+		function val(id) {
+			var el = document.getElementById(id);
+			return el ? String(el.value).trim() : '';
+		}
+
+		var config = {
+			serial_number: val('prov-sn'),
+			loid: val('prov-loid'),
+			loid_password: val('prov-loid-pass'),
+			equipment_id: val('prov-equip'),
+			model: val('prov-model'),
+			hardware_version: val('prov-hw'),
+			software_version: val('prov-sw'),
+			mode: val('prov-mode'),
+			uplink: val('prov-uplink') || 'pon0',
+			vlan_id: parseInt(val('prov-vlan'), 10) || 0,
+			pppoe_username: val('prov-user'),
+			pppoe_password: val('prov-pass'),
+			mtu: parseInt(val('prov-mtu'), 10) || 1492
+		};
+
+		if (!window.confirm(_('This writes the PON identity and PPPoE WAN configuration, then restarts the PON link. Continue?')))
+			return Promise.resolve();
+
+		var button = document.getElementById('provision-apply');
+		busy(button, true);
+
+		return run([ 'provision', '--config', JSON.stringify(config) ]).then(function(reply) {
+			var report = reply.report || {};
+
+			notify(_('Configuration applied. VLAN device %s, PON restarted: %s. Original config: %s')
+				.format(report.vlan_device || '-', report.pon_restarted ? _('yes') : _('no'),
+					report.rollback_dir || '/tmp'), 'info');
+		}).catch(function(e) {
+			notify(_('Configuration failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	},
+
+	handleRestartLink: function(ev) {
+		var button = document.getElementById('pon-link-restart');
+
+		if (!window.confirm(_('Restart the PON link? The connection will drop briefly.')))
+			return Promise.resolve();
+
+		busy(button, true);
+		return run([ 'link', 'restart' ]).then(function() {
+			notify(_('PON link restarted. Status will settle in a few seconds.'), 'info');
+		}).catch(function(e) {
+			notify(_('Restart failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	},
+
+	handleDiagnose: function(ev) {
+		var button = document.getElementById('pon-diagnose');
+
+		busy(button, true);
+		return run([ 'diagnose' ]).then(function(reply) {
+			var file = reply.file || DEBUG_BUNDLE;
+			return downloadBlob(file, 'pon-debug.tar.gz').then(function() {
+				notify(_('Diagnostic bundle downloaded.'), 'info');
+			});
+		}).catch(function(e) {
+			notify(_('Diagnostics failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	},
+
+	handleCreate: function(ev) {
+		var self = this;
+		var button = document.getElementById('pon-backup-create');
+		var target = document.getElementById('pon-backup-target').value;
+		var nameEl = document.getElementById('pon-backup-name');
+		var name = nameEl ? nameEl.value.trim() : '';
+		var identityEl = document.getElementById('pon-board-identity');
+		var withIdentity = identityEl ? identityEl.checked : true;
+		var args = [ 'backup', '--target', target ];
+
+		if (name)
+			args.push('--name', name);
+		if (!withIdentity)
+			args.push('--skip-identity');
+
+		busy(button, true);
+		return run(args).then(function(reply) {
+			notify(_('Backup created: %s (%s)').format(reply.file, formatSize(reply.size)), 'info');
+			return run([ 'list' ]);
+		}).then(function(list) {
+			dom.content(document.getElementById('pon-backup-list'), self.renderBackupList(list.backups || []));
+		}).catch(function(e) {
+			notify(_('Backup failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	},
+
+	handleRestore: function(name, family) {
+		var args = [ 'restore', name, '--target', family || 'all' ];
+		var identityEl = document.getElementById('pon-board-identity');
+		var withIdentity = identityEl ? identityEl.checked : true;
+
+		if (!withIdentity)
+			args.push('--skip-identity');
+
+		if (!window.confirm(_('Restoring replaces the current UCI configuration%s. Continue?')
+			.format(withIdentity ? _(' and board identity images') : '')))
+			return Promise.resolve();
+
+		return run(args).then(function(reply) {
+			var report = reply.report || {};
+
+			notify(_('Restore finished. UCI: %s. Identity: %s. Please reboot the device.')
+				.format((report.restored_uci || []).join(', ') || '-',
+					(report.restored_identity || []).join(', ') || '-'), 'info');
+		}).catch(function(e) {
+			notify(_('Restore failed: %s').format(e.message), 'danger');
+		});
+	},
+
+	handleUpload: function() {
+		return ui.uploadFile(UPLOAD_PATH).then(function() {
+			notify(_('File uploaded to %s. Click "Restore uploaded file" to apply it.').format(UPLOAD_PATH), 'info');
+		}).catch(function(e) {
+			notify(_('Upload failed: %s').format(e.message), 'danger');
+		});
+	},
+
+	handleRestoreUploaded: function() {
+		var identityEl = document.getElementById('pon-board-identity');
+		var withIdentity = identityEl ? identityEl.checked : true;
+		var args = [ 'restore', UPLOAD_PATH, '--target', 'all' ];
+
+		if (!withIdentity)
+			args.push('--skip-identity');
+
+		if (!window.confirm(_('Restore the uploaded backup? This replaces the current configuration%s.')
+			.format(withIdentity ? _(' and board identity images') : '')))
+			return Promise.resolve();
+
+		return run(args).then(function(reply) {
+			var report = reply.report || {};
+
+			notify(_('Restore finished. UCI: %s. Identity: %s. Please reboot the device.')
+				.format((report.restored_uci || []).join(', ') || '-',
+					(report.restored_identity || []).join(', ') || '-'), 'info');
+		}).catch(function(e) {
+			notify(_('Restore failed: %s').format(e.message), 'danger');
+		});
+	},
+
+	handleDelete: function(name) {
+		if (!window.confirm(_('Delete backup %s? This cannot be undone.').format(name)))
+			return Promise.resolve();
+
+		return run([ 'delete', name ]).then(function() {
+			notify(_('Backup %s deleted.').format(name), 'info');
+			window.location.reload();
+		}).catch(function(e) {
+			notify(_('Delete failed: %s').format(e.message), 'danger');
+		});
+	},
+
+	handleCheckUpdate: function() {
+		return run([ 'update', 'check' ]).then(function(reply) {
+			var info = reply.update || {};
+
+			if (info.available)
+				notify(_('Update available: %s -> %s.').format(info.current, info.latest), 'info');
+			else
+				notify(_('Already up to date (%s).').format(info.current), 'info');
+		}).catch(function(e) {
+			notify(_('Update check failed: %s').format(e.message), 'danger');
+		});
+	},
+
+	handleInstallUpdate: function() {
+		var self = this;
+		var button = document.getElementById('pon-backup-install-update');
+
+		if (!window.confirm(_('Download and install the latest version? The LuCI page will need to be reloaded afterwards.')))
+			return Promise.resolve();
+
+		busy(button, true);
+		return run([ 'update', 'install' ]).then(function(reply) {
+			notify(_('Update installed: %s').format(reply.message), 'info');
+			window.setTimeout(function() { window.location.reload(); }, 2500);
+		}).catch(function(e) {
+			notify(_('Update failed: %s').format(e.message), 'danger');
+		}).finally(function() { busy(button, false); });
+	}
+});

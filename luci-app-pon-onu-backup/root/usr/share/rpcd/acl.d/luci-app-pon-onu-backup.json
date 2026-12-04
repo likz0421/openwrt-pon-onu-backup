@@ -1,0 +1,38 @@
+{
+	"luci-app-pon-onu-backup": {
+		"description": "Grant access to PON/ONU backup, restore, setup and self-update",
+		"read": {
+			"cgi-io": [ "exec" ],
+			"ubus": {
+				"file": [ "read", "exec" ]
+			},
+			"file": {
+				"/usr/sbin/pon-onu-backup": [ "exec" ],
+				"/usr/sbin/pon-onu-backup status": [ "exec" ],
+				"/usr/sbin/pon-onu-backup list": [ "exec" ],
+				"/usr/sbin/pon-onu-backup link status": [ "exec" ],
+				"/usr/sbin/pon-onu-backup update check": [ "exec" ],
+				"/usr/sbin/pon-onu-backup update check *": [ "exec" ],
+				"/tmp/pon-onu-backup/*.tar.gz": [ "read" ],
+				"/tmp/pon-debug.tar.gz": [ "read" ]
+			}
+		},
+		"write": {
+			"cgi-io": [ "upload" ],
+			"ubus": {
+				"file": [ "write", "exec" ]
+			},
+			"file": {
+				"/usr/sbin/pon-onu-backup backup *": [ "exec" ],
+				"/usr/sbin/pon-onu-backup restore *": [ "exec" ],
+				"/usr/sbin/pon-onu-backup delete *": [ "exec" ],
+				"/usr/sbin/pon-onu-backup provision *": [ "exec" ],
+				"/usr/sbin/pon-onu-backup link restart": [ "exec" ],
+				"/usr/sbin/pon-onu-backup diagnose": [ "exec" ],
+				"/usr/sbin/pon-onu-backup update install": [ "exec" ],
+				"/usr/sbin/pon-onu-backup update install *": [ "exec" ],
+				"/tmp/pon-onu-backup/upload.tar.gz": [ "write" ]
+			}
+		}
+	}
+}

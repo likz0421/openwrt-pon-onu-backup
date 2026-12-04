@@ -1,0 +1,336 @@
+# SPDX-License-Identifier: GPL-2.0-only
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-pon-onu-backup 1.0.0\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0\n"
+
+msgid " and board identity images"
+msgstr "和板级身份镜像"
+
+msgid "Actions"
+msgstr "操作"
+
+msgid "Already up to date (%s)."
+msgstr "已是最新版本（%s）。"
+
+msgid "Apply configuration and restart PON"
+msgstr "应用配置并重启 PON"
+
+msgid "Authentication"
+msgstr "认证状态"
+
+msgid "Backup %s deleted."
+msgstr "备份 %s 已删除。"
+
+msgid "Backup & restore"
+msgstr "备份与恢复"
+
+msgid "Backup created: %s (%s)"
+msgstr "备份已创建：%s（%s）"
+
+msgid "Backup failed: %s"
+msgstr "备份失败：%s"
+
+msgid "Board identity"
+msgstr "板级身份"
+
+msgid "Board identity targets"
+msgstr "板级身份目标"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Collect diagnostics"
+msgstr "收集诊断信息"
+
+msgid "Configuration applied. VLAN device %s, PON restarted: %s. Original config: %s"
+msgstr "配置已应用。VLAN 设备 %s，PON 已重启：%s。原始配置：%s"
+
+msgid "Configuration failed: %s"
+msgstr "配置失败：%s"
+
+msgid "Configure internet access, watch the live link, back up and restore the whole setup, and update the tool online."
+msgstr "配置上网、查看实时链路、备份恢复全部配置并在线更新工具。"
+
+msgid "Could not check GitHub Releases. Check the network connection and try again."
+msgstr "无法检查 GitHub Releases，请检查网络连接后重试。"
+
+msgid "Create backup"
+msgstr "创建备份"
+
+msgid "Created"
+msgstr "创建时间"
+
+msgid "Data path"
+msgstr "数据通路"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete backup %s? This cannot be undone."
+msgstr "删除备份 %s？此操作无法撤销。"
+
+msgid "Delete failed: %s"
+msgstr "删除失败：%s"
+
+msgid "Device ID (equipment ID)"
+msgstr "设备 ID（设备标识）"
+
+msgid "Device model (optional)"
+msgstr "设备型号（可选）"
+
+msgid "Diagnostic bundle downloaded."
+msgstr "诊断包已下载。"
+
+msgid "Diagnostics failed: %s"
+msgstr "诊断失败：%s"
+
+msgid "Domestic access: the updater tries the direct GitHub connection first, then falls back to several accelerators. Set \"mirror\" in /etc/config/pon-onu-backup to use your own, or to \"direct\" to disable them."
+msgstr "国内访问：更新器先尝试直连 GitHub，失败后依次切换加速镜像。可在 /etc/config/pon-onu-backup 的 mirror 项配置自己的镜像，设为 direct 可关闭镜像。"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Download and install the latest version? The LuCI page will need to be reloaded afterwards."
+msgstr "下载并安装最新版本？之后需要刷新 LuCI 页面。"
+
+msgid "Download failed: %s"
+msgstr "下载失败：%s"
+
+msgid "Enter the values from your ISP. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, configures the PPPoE WAN, then restarts the PON link. Original files are saved under /tmp before any change."
+msgstr "填写运营商提供的参数。工具会写入 PON 身份（SN、LOID、设备 ID、版本），在 PON 上联口创建 VLAN 802.1Q 设备，配置 PPPoE WAN，然后重启 PON 链路。修改前原始文件保存在 /tmp。"
+
+msgid "Family"
+msgstr "插件系列"
+
+msgid "File"
+msgstr "文件"
+
+msgid "File uploaded to %s. Click \"Restore uploaded file\" to apply it."
+msgstr "文件已上传到 %s。点击\"恢复上传文件\"应用。"
+
+msgid "Hardware version"
+msgstr "硬件版本"
+
+msgid "Include identity images when backing up and writing them back when restoring. Uncheck on a different device, or if the identity helper is unavailable."
+msgstr "备份时包含板级身份镜像，恢复时写回。换机或身份读取工具不可用时请取消勾选。"
+
+msgid "Install update"
+msgstr "安装更新"
+
+msgid "Internet VLAN ID (1-4094)"
+msgstr "上网 VLAN ID（1-4094）"
+
+msgid "Invalid status response"
+msgstr "状态响应无效"
+
+msgid "Keep current"
+msgstr "保持当前"
+
+msgid "LOID"
+msgstr "LOID"
+
+msgid "LOID configured"
+msgstr "LOID 已配置"
+
+msgid "LOID password (optional)"
+msgstr "LOID 密码（可选）"
+
+msgid "Line"
+msgstr "线路"
+
+msgid "Line mode"
+msgstr "线路模式"
+
+msgid "Link control & diagnostics"
+msgstr "链路控制与诊断"
+
+msgid "Link status"
+msgstr "链路状态"
+
+msgid "Live PON status"
+msgstr "实时 PON 状态"
+
+msgid "Mode change pending"
+msgstr "模式切换待生效"
+
+msgid "Name (optional)"
+msgstr "名称（可选）"
+
+msgid "No backups found."
+msgstr "未找到备份。"
+
+msgid "No release notes published."
+msgstr "未发布版本说明。"
+
+msgid "ONU plugins (naoki66)"
+msgstr "ONU 插件（naoki66）"
+
+msgid "ONU plugins only"
+msgstr "仅 ONU 插件"
+
+msgid "One-click internet setup"
+msgstr "一键上网配置"
+
+msgid "Online update"
+msgstr "在线更新"
+
+msgid "Operation failed."
+msgstr "操作失败。"
+
+msgid "Optical module"
+msgstr "光模块"
+
+msgid "Optical signal"
+msgstr "光信号"
+
+msgid "PON + ONU"
+msgstr "PON + ONU"
+
+msgid "PON / ONU one-click manager"
+msgstr "PON / ONU 一键管理"
+
+msgid "PON device"
+msgstr "PON 设备"
+
+msgid "PON link restarted. Status will settle in a few seconds."
+msgstr "PON 链路已重启，状态将在几秒内稳定。"
+
+msgid "PON mode"
+msgstr "PON 模式"
+
+msgid "PON plugins (pbs05)"
+msgstr "PON 插件（pbs05）"
+
+msgid "PON plugins only"
+msgstr "仅 PON 插件"
+
+msgid "PON uplink device"
+msgstr "PON 上联设备"
+
+msgid "PPPoE MTU"
+msgstr "PPPoE MTU"
+
+msgid "PPPoE password"
+msgstr "PPPoE 密码"
+
+msgid "PPPoE username"
+msgstr "PPPoE 用户名"
+
+msgid "Plugin family"
+msgstr "插件系列"
+
+msgid "RX power"
+msgstr "接收光功率"
+
+msgid "Refresh failed: %s"
+msgstr "刷新失败：%s"
+
+msgid "Refresh status"
+msgstr "刷新状态"
+
+msgid "Restart PON link"
+msgstr "重启 PON 链路"
+
+msgid "Restart failed: %s"
+msgstr "重启失败：%s"
+
+msgid "Restart the PON link when the operator requires it, or download a diagnostic bundle for support."
+msgstr "按运营商要求重启 PON 链路，或下载诊断包以支持排查。"
+
+msgid "Restart the PON link? The connection will drop briefly."
+msgstr "重启 PON 链路？连接会短暂中断。"
+
+msgid "Restore"
+msgstr "恢复"
+
+msgid "Restore failed: %s"
+msgstr "恢复失败：%s"
+
+msgid "Restore finished. UCI: %s. Identity: %s. Please reboot the device."
+msgstr "恢复完成。UCI：%s。身份：%s。请重启设备。"
+
+msgid "Restore the uploaded backup? This replaces the current configuration%s."
+msgstr "恢复上传的备份？这将替换当前配置%s。"
+
+msgid "Restore uploaded file"
+msgstr "恢复上传文件"
+
+msgid "Restoring replaces the current UCI configuration%s. Continue?"
+msgstr "恢复将替换当前 UCI 配置%s。是否继续？"
+
+msgid "Serial number (SN)"
+msgstr "序列号（SN）"
+
+msgid "Size"
+msgstr "大小"
+
+msgid "Software version"
+msgstr "软件版本"
+
+msgid "Status refreshed."
+msgstr "状态已刷新。"
+
+msgid "TX power"
+msgstr "发送光功率"
+
+msgid "Temperature"
+msgstr "温度"
+
+msgid "The backup tool returned an unreadable response."
+msgstr "备份工具返回了无法解析的响应。"
+
+msgid "This writes the PON identity and PPPoE WAN configuration, then restarts the PON link. Continue?"
+msgstr "这将写入 PON 身份和 PPPoE WAN 配置，然后重启 PON 链路。是否继续？"
+
+msgid "Tool version"
+msgstr "工具版本"
+
+msgid "Update available: %s -> %s."
+msgstr "有可用更新：%s -> %s。"
+
+msgid "Update check failed: %s"
+msgstr "检查更新失败：%s"
+
+msgid "Update failed: %s"
+msgstr "更新失败：%s"
+
+msgid "Update installed: %s"
+msgstr "更新已安装：%s"
+
+msgid "Upload backup file"
+msgstr "上传备份文件"
+
+msgid "Upload failed: %s"
+msgstr "上传失败：%s"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "auto-generated"
+msgstr "自动生成"
+
+msgid "down"
+msgstr "断开"
+
+msgid "no"
+msgstr "否"
+
+msgid "none declared"
+msgstr "未声明"
+
+msgid "not active"
+msgstr "未激活"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "up"
+msgstr "已连接"
+
+msgid "yes"
+msgstr "是"

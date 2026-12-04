@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
+.pon-backup .cbi-section { margin-bottom: 1.5em; }
+.pon-backup h3 { margin: 0 0 0.5em; font-size: 1.15em; }
+.pon-backup-row { display: flex; align-items: center; gap: 0.75em; margin: 0.35em 0; }
+.pon-backup-row label { min-width: 14em; font-weight: 600; }
+.pon-backup-row input,
+.pon-backup-row select { flex: 1 1 auto; max-width: 28em; }
+.pon-backup-provision { padding-top: 0.5em; }
+.pon-backup-notes {
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-height: 12em;
+	overflow: auto;
+	background: rgba(0, 0, 0, 0.04);
+	padding: 0.6em;
+	border-radius: 3px;
+}
+.pon-backup table.table td.left { width: 16em; font-weight: 600; }
+.pon-status-table td.pon-sev-ok { color: #2b8a3e; font-weight: 600; }
+.pon-status-table td.pon-sev-warn { color: #e67700; font-weight: 600; }
+.pon-status-table td.pon-sev-error { color: #c92a2a; font-weight: 600; }

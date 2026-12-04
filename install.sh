@@ -1,0 +1,271 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# 一键安装 pon-onu-backup + luci-app-pon-onu-backup
+#
+# 用法：
+#   sh install.sh                          # 自动装最新 Release（国内加速自动回退）
+#   sh install.sh --repo owner/repo        # 指定仓库
+#   sh install.sh --tag v1.0.0             # 指定版本
+#   sh install.sh --arch aarch64_cortex-a53# 指定架构（自动检测失败时用）
+#   sh install.sh --local ./a.ipk ./b.ipk  # 离线安装本地 ipk
+#   sh install.sh --mirror https://xxx/https://github.com/   # 自定义加速前缀
+#   sh install.sh --no-mirror              # 只用 GitHub 直连
+#   sh install.sh --yes                    # 跳过确认
+#   sh install.sh --dry-run                # 只下载/解析，不调用 opkg（验证用）
+#
+# 环境变量（等价于命令行参数，便于自动化）：
+#   PON_ONU_REPO, PON_ONU_TAG, PON_ONU_ARCH, PON_ONU_MIRROR, PON_ONU_NO_MIRROR
+#
+# 国内访问说明：
+#   脚本依次尝试 直连 -> 多个加速镜像 -> 自定义镜像；每个镜像都用于
+#   api.github.com（查版本）和 github.com（下 ipk）。镜像随时可能失效，
+#   所以失败会立即切换下一个；全部失败时给出手动下载指引。
+
+set -e
+
+PKG_CLI=pon-onu-backup
+PKG_LUCI=luci-app-pon-onu-backup
+DEFAULT_REPO="pbs05/openwrt-pon-onu-backup"
+WORKDIR=/tmp/pon-onu-backup-install
+UA="pon-onu-backup-installer/1.0"
+
+REPO="${PON_ONU_REPO:-$DEFAULT_REPO}"
+TAG="${PON_ONU_TAG:-}"
+ARCH="${PON_ONU_ARCH:-}"
+MIRROR="${PON_ONU_MIRROR:-}"
+NO_MIRROR="${PON_ONU_NO_MIRROR:-0}"
+ASSUME_YES="${PON_ONU_YES:-0}"
+DRY_RUN=0
+LOCAL_IPKS=""
+
+# 加速前缀：拼接在 https://github.com/... 前面。末尾保留斜杠。
+# 注意：api.github.com 走同样的前缀时需改成对应的 API 镜像，脚本分别处理。
+GITHUB_MIRRORS="
+https://ghproxy.net/https://github.com/
+https://gh-proxy.com/https://github.com/
+https://ghfast.top/https://github.com/
+https://github.moeyy.xyz/https://github.com/
+https://ghproxy.cc/https://github.com/
+"
+API_MIRRORS="
+https://ghproxy.net/https://api.github.com/
+https://ghfast.top/https://api.github.com/
+https://gh-proxy.com/https://api.github.com/
+"
+
+log()  { echo "[安装] $*"; }
+warn() { echo "[警告] $*" >&2; }
+die()  { echo "[错误] $*" >&2; exit 1; }
+
+usage() {
+	sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+	exit 0
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--repo)    REPO="$2"; shift 2 ;;
+		--tag)     TAG="$2"; shift 2 ;;
+		--arch)    ARCH="$2"; shift 2 ;;
+		--mirror)  MIRROR="$2"; shift 2 ;;
+		--no-mirror) NO_MIRROR=1; shift ;;
+		--yes|-y)  ASSUME_YES=1; shift ;;
+		--dry-run) DRY_RUN=1; shift ;;
+		--local)
+			shift
+			while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do
+				LOCAL_IPKS="$LOCAL_IPKS $1"; shift
+			done
+			;;
+		-h|--help) usage ;;
+		*) die "未知参数: $1（--help 查看用法）" ;;
+	esac
+done
+
+# ---------------------------------------------------------------- 基础检查
+for cmd in wget; do
+	command -v "$cmd" >/dev/null 2>&1 || die "缺少 $cmd，请先安装：opkg update && opkg install wget"
+done
+if [ "$DRY_RUN" != "1" ]; then
+	command -v opkg >/dev/null 2>&1 || die "缺少 opkg，此脚本只能在 OpenWrt 上运行（--dry-run 除外）"
+fi
+
+# wget 在 OpenWrt 上通常是 busybox 版，参数与 GNU wget 不同；统一用 -O。
+fetch() {
+	# fetch <url> <output>
+	[ -n "$2" ] || return 1
+	wget -q -T 20 -O "$2" "$1" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- 架构检测
+detect_arch() {
+	[ -n "$ARCH" ] && { echo "$ARCH"; return 0; }
+
+	local model cpu
+	model=$(cat /proc/cpuinfo 2>/dev/null | grep -m1 -E '^(model name|Hardware|cpu model)' | sed 's/.*: *//')
+	cpu=$(uname -m 2>/dev/null)
+
+	case "$cpu" in
+		aarch64|arm64)
+			# Airoha 常见平台是 cortex-a53
+			echo "aarch64_cortex-a53"
+			;;
+		x86_64|amd64)
+			echo "x86_64"
+			;;
+		mipsel|mips)
+			case "$model" in
+				*24Kc*|*24K*) echo "mipsel_24kc" ;;
+				*) echo "mipsel_24kc" ;;
+			esac
+			;;
+		armv7l|armhf)
+			echo "arm_cortex-a7_neon-vfpv4"
+			;;
+		*)
+			# 从 /etc/openwrt_release 的 DISTRIB_ARCH 读取（最准确）
+			if [ -f /etc/openwrt_release ]; then
+				. /etc/openwrt_release 2>/dev/null || true
+				[ -n "$DISTRIB_ARCH" ] && { echo "$DISTRIB_ARCH"; return 0; }
+			fi
+			return 1
+			;;
+	esac
+}
+
+# --------------------------------------------------------- 下载 GitHub API
+# 依次尝试直连与各镜像，成功后 release JSON 落在 $WORKDIR/release.json
+fetch_release_json() {
+	local tagurl="releases/latest"
+	[ -n "$TAG" ] && tagurl="releases/tags/$TAG"
+	local api="https://api.github.com/repos/$REPO/$tagurl"
+	local out="$WORKDIR/release.json"
+	local m custom_api
+
+	rm -f "$out"
+
+	# 直连
+	if fetch "$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then
+		return 0
+	fi
+	rm -f "$out"
+
+	# 自定义镜像（API 前缀形式）
+	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
+		case "$MIRROR" in
+			*api.github.com*) custom_api="${MIRROR%/}$api" ;;
+			*) custom_api="$MIRROR$api" ;;
+		esac
+		if fetch "$custom_api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then
+			return 0
+		fi
+		rm -f "$out"
+	fi
+
+	# 内置 API 镜像
+	if [ "$NO_MIRROR" != "1" ]; then
+		for m in $API_MIRRORS; do
+			if fetch "${m%/}$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then
+				return 0
+			fi
+			rm -f "$out"
+		done
+	fi
+
+	return 1
+}
+
+# 从 release JSON 中提取匹配架构的 .ipk 下载地址（一行一个）
+extract_urls() {
+	# JSON 里每个 asset 会有 "browser_download_url": "..."；用 tr 把对象拆行
+	tr ',' '\n' < "$1" \
+		| sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\.ipk\)".*/\1/p' \
+		| grep -i -- "$ARCH" || true
+}
+
+# 下载（直连 -> 自定义镜像 -> 内置镜像），失败返回 1
+download_ipk() {
+	local url="$1" out="$2"
+	rm -f "$out"
+
+	if fetch "$url" "$out" && [ -s "$out" ]; then return 0; fi
+	rm -f "$out"
+
+	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
+		if fetch "$MIRROR$url" "$out" && [ -s "$out" ]; then return 0; fi
+		rm -f "$out"
+	fi
+
+	if [ "$NO_MIRROR" != "1" ]; then
+		for m in $GITHUB_MIRRORS; do
+			if fetch "$m$url" "$out" && [ -s "$out" ]; then return 0; fi
+			rm -f "$out"
+		done
+	fi
+	return 1
+}
+
+# ------------------------------------------------------------------ 主流程
+log "PON/ONU 一键安装脚本"
+log "仓库: $REPO"
+
+mkdir -p "$WORKDIR"
+
+if [ -n "$LOCAL_IPKS" ]; then
+	log "离线模式：使用本地 ipk"
+	IPKS=""
+	for f in $LOCAL_IPKS; do
+		[ -f "$f" ] || die "本地文件不存在: $f"
+		IPKS="$IPKS $f"
+	done
+else
+	ARCH=$(detect_arch) || die "无法检测架构，请用 --arch 指定（如 aarch64_cortex-a53 / x86_64 / mipsel_24kc）"
+	log "架构: $ARCH"
+
+	log "查询最新 Release（国内加速自动回退）..."
+	fetch_release_json \
+		|| die "无法获取 Release 信息。国内网络请尝试：sh install.sh --mirror <你的镜像前缀>，或手动下载 ipk 后用 --local 安装。"
+
+	RELEASE_TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$WORKDIR/release.json" | head -n1)
+	log "最新版本: $RELEASE_TAG"
+
+	URLS=$(extract_urls "$WORKDIR/release.json")
+	[ -n "$URLS" ] || die "Release 中没有找到匹配架构 $ARCH 的 .ipk 资产。请检查发布资产命名（应包含架构关键字）。"
+
+	IPKS=""
+	i=0
+	for url in $URLS; do
+		i=$((i+1))
+		name=$(basename "$url")
+		log "下载 $name ..."
+		out="$WORKDIR/$name"
+		download_ipk "$url" "$out" || die "下载失败: $name。可手动下载后用 --local 安装。"
+		IPKS="$IPKS $out"
+	done
+fi
+
+if [ "$ASSUME_YES" != "1" ]; then
+	echo "即将安装以下包："
+	for ipk in $IPKS; do echo "  - $(basename "$ipk")"; done
+	printf "继续？[y/N] "
+	read -r answer
+	case "$answer" in y|Y|yes|YES) ;; *) echo "已取消"; exit 0 ;; esac
+fi
+
+if [ "$DRY_RUN" = "1" ]; then
+	log "--dry-run：跳过 opkg 安装，下载与解析已完成。"
+	exit 0
+fi
+
+log "更新软件源..."
+opkg update >/dev/null 2>&1 || warn "opkg update 失败，继续尝试安装"
+
+for ipk in $IPKS; do
+	log "安装 $(basename "$ipk") ..."
+	opkg install --force-reinstall "$ipk" || die "安装失败: $(basename "$ipk")"
+done
+
+log "安装完成。"
+log "LuCI 菜单：网络 → PON/ONU 备份管理"
+log "CLI: pon-onu-backup status"

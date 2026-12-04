@@ -1,0 +1,22 @@
+# Rust build output
+pon-onu-backup/src/target/
+**/target/
+
+# Cargo
+*.crate
+
+# LuCI / OpenWrt build artifacts
+*.ipk
+*.tar.gz
+!README.md
+
+# Editor / OS
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Local scratch
+*.log
+/tmp/

@@ -1,0 +1,80 @@
+# 开源发布与交付指南
+
+本项目包含两个 OpenWrt 包和一个 GitHub Actions 发布流水线。本文说明如何把它开源到 GitHub，并让用户一键安装。
+
+## 1. 准备 GitHub 仓库
+
+当前环境没有 GitHub 凭证，无法代为推送。请在有凭证的机器上执行：
+
+```sh
+cd <项目目录>
+git init
+git add .
+git commit -m "Initial release: PON/ONU one-click manager for OpenWrt"
+git branch -M main
+git remote add origin https://github.com/<你的用户名>/openwrt-pon-onu-backup.git
+git push -u origin main
+```
+
+在 GitHub 网页上确认仓库为 Public（开源）。
+
+## 2. 修改默认仓库地址
+
+把默认值替换成你自己的仓库（两处）：
+
+- `pon-onu-backup/src/src/update.rs` → `DEFAULT_REPO`
+- `pon-onu-backup/files/pon-onu-backup.config` → `option repo`
+- `install.sh` → `DEFAULT_REPO`
+
+例如都改成 `yourname/openwrt-pon-onu-backup`。
+
+## 3. 发布第一个 Release（让一键安装可用）
+
+一键安装脚本和 LuCI 在线更新都从 **GitHub Releases** 下载 `.ipk`。
+
+1. 确认 `.github/workflows/release.yml` 里的 OpenWrt SDK 版本/架构匹配你的目标设备。
+2. 打 tag 触发构建：
+
+   ```sh
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
+3. Actions 会自动用 OpenWrt SDK 交叉编译，产出：
+   - `pon-onu-backup_1.0.0_<arch>.ipk`
+   - `luci-app-pon-onu-backup_1.0.0_<arch>.ipk`
+   - `SHA256SUMS`
+4. 在 Actions 页面或 Actions 手动触发（`workflow_dispatch`）可重跑。
+
+> 如果你的设备架构不在矩阵里，在 `release.yml` 的 `matrix.include` 里加一行即可（arch 名要与 ipk 文件名里的一致，install.sh 用该名字匹配）。
+
+## 4. 用户一键安装
+
+用户只需在 OpenWrt 设备上：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/install.sh | sh
+```
+
+国内网络会自动走加速镜像回退；若全部失败，可手动下载 ipk 后：
+
+```sh
+sh install.sh --local ./pon-onu-backup_1.0.0_aarch64_cortex-a53.ipk ./luci-app-pon-onu-backup_1.0.0_aarch64_cortex-a53.ipk
+```
+
+一键卸载：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/uninstall.sh | sh
+# 彻底清除配置与备份
+sh uninstall.sh --purge
+```
+
+## 5. LuCI 在线更新按钮
+
+界面「网络 → PON/ONU 备份管理 → 在线更新」提供：
+
+- **检查更新**：读取 GitHub Releases 最新版本
+- **安装更新**：下载并校验 SHA-256 后 opkg 安装全部 ipk
+
+国内访问逻辑：先直连，失败后按 `/etc/config/pon-onu-backup` 的 `mirror` 项依次回退（内置 ghproxy / ghfast / gh-proxy 等镜像）。设 `mirror` 为 `direct` 可关闭镜像。

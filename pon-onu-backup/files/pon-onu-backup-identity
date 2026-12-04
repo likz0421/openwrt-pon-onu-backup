@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Read a complete pon_data board-image by target name.
+#
+# This is intentionally self-contained rather than calling
+# "airoha-pon-data read": the pbs05 PON package ships a version of that helper
+# with only list/write, while the naoki66 ONU package adds read. Using our own
+# reader makes backup work identically on both plugin families. The locate and
+# read logic mirrors the upstream helpers exactly, including NAND bad-block
+# handling via nanddump.
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+. /lib/upgrade/nand.sh
+
+fail() {
+	echo "$*" >&2
+	exit 1
+}
+
+[ "$#" -eq 2 ] || { echo "usage: pon-onu-backup-identity TARGET OUTPUT" >&2; exit 2; }
+name="$1"
+OUTPUT="$2"
+
+json_load "$(cat /etc/board.json)" || fail "Cannot read board data layout"
+json_select pon_data || fail "Board data layout is missing"
+json_select "$name" || fail "Unknown board data target: $name"
+json_get_var storage type
+json_get_var capacity size
+json_get_var parent parent
+case "$capacity" in ''|*[!0-9]*) fail "Invalid target size";; esac
+[ "$capacity" -gt 0 ] || fail "Invalid target size"
+
+target=
+if [ "$storage" = mtd ]; then
+	index="$(find_mtd_index "$name")"
+	[ -n "$index" ] || fail "MTD partition $name is missing"
+	target="/dev/mtd$index"
+	[ "$(cat "/sys/class/mtd/mtd$index/size")" -eq "$capacity" ] ||
+		fail "MTD size differs from board layout"
+elif [ "$storage" = ubi ] && [ -n "$parent" ]; then
+	ubidev="$(nand_find_ubi "$parent")"
+	if [ -z "$ubidev" ]; then
+		index="$(find_mtd_index "$parent")"
+		[ -n "$index" ] || fail "UBI parent $parent is missing"
+		ubiattach -m "$index" >&2 || fail "Cannot attach UBI on $parent"
+		ubidev="$(nand_find_ubi "$parent")"
+	fi
+	[ -n "$ubidev" ] || fail "UBI on $parent is missing"
+	volume="$(nand_find_volume "$ubidev" "$name")"
+	[ -n "$volume" ] || fail "UBI volume $name is missing"
+	target="/dev/$volume"
+else
+	fail "Invalid storage declaration"
+fi
+
+if [ "$storage" = mtd ] && [ "$(cat "/sys/class/mtd/${target##*/}/type")" = nand ]; then
+	nanddump -q --bb=skipbad -l "$capacity" -f "$OUTPUT" "$target" || fail "MTD read failed"
+else
+	head -c "$capacity" "$target" > "$OUTPUT" || fail "Read failed"
+fi
+[ "$(wc -c < "$OUTPUT")" -eq "$capacity" ] || fail "Short read"
