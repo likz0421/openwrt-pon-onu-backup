@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::platform::{CommandOutput, Platform};
 use crate::snapshot::TOOL_VERSION;
 
-pub const DEFAULT_REPO: &str = "pbs05/openwrt-pon-onu-backup";
+pub const DEFAULT_REPO: &str = "likz0421/openwrt-pon-onu-backup";
 pub const UCI_CONFIG: &str = "/etc/config/pon-onu-backup";
 pub const UPDATE_DIR: &str = "/tmp/pon-onu-backup/update";
 

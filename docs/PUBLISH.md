@@ -12,7 +12,7 @@ git init
 git add .
 git commit -m "Initial release: PON/ONU one-click manager for OpenWrt"
 git branch -M main
-git remote add origin https://github.com/<你的用户名>/openwrt-pon-onu-backup.git
+git remote add origin https://github.com/likz0421/openwrt-pon-onu-backup.git
 git push -u origin main
 ```
 
@@ -53,7 +53,7 @@ git push -u origin main
 用户只需在 OpenWrt 设备上：
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/install.sh | sh
 ```
 
 国内网络会自动走加速镜像回退；若全部失败，可手动下载 ipk 后：
@@ -65,7 +65,7 @@ sh install.sh --local ./pon-onu-backup_1.0.0_aarch64_cortex-a53.ipk ./luci-app-p
 一键卸载：
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/uninstall.sh | sh
+wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/uninstall.sh | sh
 # 彻底清除配置与备份
 sh uninstall.sh --purge
 ```

@@ -26,7 +26,7 @@ set -e
 
 PKG_CLI=pon-onu-backup
 PKG_LUCI=luci-app-pon-onu-backup
-DEFAULT_REPO="pbs05/openwrt-pon-onu-backup"
+DEFAULT_REPO="likz0421/openwrt-pon-onu-backup"
 WORKDIR=/tmp/pon-onu-backup-install
 UA="pon-onu-backup-installer/1.0"
 

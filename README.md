@@ -78,13 +78,13 @@
 在 OpenWrt 设备上，一条命令安装（自动识别架构、国内加速自动回退）：
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/install.sh | sh
+wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/install.sh | sh
 ```
 
 一条命令卸载（默认保留配置与备份，`--purge` 彻底清除）：
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/<你的用户名>/openwrt-pon-onu-backup/main/uninstall.sh | sh
+wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/uninstall.sh | sh
 sh uninstall.sh --purge      # 可选：连备份和配置一起删
 ```
 
@@ -96,7 +96,7 @@ install.sh 要点：
 - 网络实在不通时，手动下载 ipk 后离线安装：`sh install.sh --local ./a.ipk ./b.ipk`；
 - `--dry-run` 可只验证下载与解析、不调用 opkg。
 
-> **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk`（由 `.github/workflows/release.yml` 在打 tag 时自动构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。把上面 URL 里的 `<你的用户名>` 换成实际仓库所有者。
+> **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk`（由 `.github/workflows/release.yml` 在打 tag 时自动构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。
 
 **菜单位置**：LuCI → 网络 → PON/ONU 备份管理。
 
@@ -179,7 +179,7 @@ pon-onu-backup update install
 
 ## 自更新
 
-- 更新源来自 `/etc/config/pon-onu-backup` 的 `repo`（默认 `pbs05/openwrt-pon-onu-backup`，发布前请改成你的仓库）。
+- 更新源来自 `/etc/config/pon-onu-backup` 的 `repo`（默认 `likz0421/openwrt-pon-onu-backup`，fork 后改成自己的仓库）。
 - 通过系统 HTTPS 下载器（`uclient-fetch` / `wget` / `curl`）读取 GitHub Releases。
 - **国内访问**：先直连 GitHub，失败后按 `mirror` 项依次切换加速镜像（内置 ghproxy / ghfast / gh-proxy）。在 `/etc/config/pon-onu-backup` 设 `option mirror 'https://你的镜像/https://github.com/'` 可自定义，设为 `direct` 关闭镜像。
 - LuCI「在线更新」区的 **检查更新 / 安装更新** 两个按钮即调用此功能，无需命令行。
