@@ -227,7 +227,9 @@ pon-onu-backup update install
 
 Rust 核心有 57 个单元测试，覆盖备份/恢复往返、失败回滚、完整性校验、UCI 解析（含带空格的值与匿名 section）、一键配置、状态采集、镜像拼接/回退、包管理器检测与版本比较。
 
-**安装包真实验证**（不是只自查格式）：GitHub Actions 自动构建出 8 个包（2 架构 × ipk/apk × CLI/LuCI）。从 v1.0.6 Release 实际下载 x86_64 的两个 apk，用真实的 apk-tools（`apk add --allow-untrusted`）安装 —— 0 错误，二进制正常运行，CLI 与 LuCI 的 7 个文件全部就位；ipk 按 OpenWrt 官方产物结构逐字段解析核对一致。aarch64 包由 cross 交叉编译为静态二进制后打包，已验证构建流程。
+**安装包真实验证**（不是只自查格式）：GitHub Actions 自动构建出 8 个包（2 架构 × ipk/apk × CLI/LuCI）。从 Release 实际下载 x86_64 的两个 apk，用真实的 apk-tools（`apk add --allow-untrusted`）安装 —— 0 错误，二进制正常运行，CLI 与 LuCI 的 7 个文件全部就位；ipk 按 OpenWrt 官方产物结构逐字段解析核对一致。aarch64 包由 cross 交叉编译为静态二进制后打包，已验证构建流程。
+
+> **apk 格式必须是 v3**：OpenWrt SNAPSHOT / 24.10+ 的 apk 用 **v3 格式**（`ADBd` 魔数）。早期版本误用 Alpine abuild 生成的 **v2 格式**（gzip 三段），在设备上报 `v2 package format error`。现改为用 apk-tools 3.x 的 `apk mkpkg` 生成 v3 包（v1.0.8 起），与官方包格式一致，已实测可安装。旧版设备（opkg）继续用 `.ipk`，不受影响。
 
 真实二进制的端到端验证（隔离根目录，跑的是与固件中相同的二进制）：
 
