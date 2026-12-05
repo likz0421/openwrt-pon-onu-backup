@@ -1,7 +1,8 @@
-name: Build & Release ipk
+name: Build & Release (ipk + apk)
 
-# 在打 tag（如 v1.0.0）时，用 OpenWrt SDK 交叉编译 Rust 后端和 LuCI 前端，
-# 把生成的 .ipk 作为 Release 资产上传。install.sh 与 LuCI 在线更新都依赖这些资产。
+# 打 tag（如 v1.0.0）时用 OpenWrt SDK 交叉编译 Rust 后端 + LuCI 前端，
+# 同时产出 opkg 用的 .ipk 和 apk 用的 .apk，作为 Release 资产上传。
+# install.sh / uninstall.sh / LuCI 在线更新会自动按设备上的包管理器选对应格式。
 on:
   push:
     tags:
@@ -17,14 +18,15 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.arch }}
+    name: Build ${{ matrix.arch }} (${{ matrix.pkg_format }})
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
+        pkg_format: [ipk, apk]
         include:
-          # arch 必须等于目标机上 /etc/openwrt_release 的 DISTRIB_ARCH，
-          # install.sh 用它来匹配 Release 里的 ipk。SDK URL 来自 OpenWrt 24.10.0 官方站。
+          # arch 必须等于目标机 /etc/openwrt_release 的 DISTRIB_ARCH，
+          # install.sh 用它匹配 Release 资产名。
           - arch: aarch64_cortex-a53
             sdk: openwrt-sdk-24.10.0-armsr-armv8_gcc-13.3.0_musl.Linux-x86_64
             sdk_url: https://downloads.openwrt.org/releases/24.10.0/targets/armsr/armv8/openwrt-sdk-24.10.0-armsr-armv8_gcc-13.3.0_musl.Linux-x86_64.tar.zst
@@ -67,26 +69,42 @@ jobs:
           make defconfig
           echo "CONFIG_PACKAGE_pon-onu-backup=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-pon-onu-backup=y" >> .config
+          # 24.10 用 CONFIG_USE_APK 选择包格式：apk 与 opkg 各构建一次
+          if [ "${{ matrix.pkg_format }}" = "apk" ]; then
+            echo "CONFIG_USE_APK=y" >> .config
+          else
+            echo "CONFIG_USE_APK=n" >> .config
+          fi
           make defconfig
 
-      - name: Build ipk
+      - name: Build packages
         working-directory: sdk
         run: |
           make -j$(nproc) package/pon-onu-backup/compile
           make -j$(nproc) package/luci-app-pon-onu-backup/compile
 
-      - name: Collect ipk
+      - name: Collect packages
         run: |
           mkdir -p artifacts
-          find sdk/bin -name 'pon-onu-backup_*.ipk' -exec cp {} artifacts/ \;
-          find sdk/bin -name 'luci-app-pon-onu-backup_*.ipk' -exec cp {} artifacts/ \;
+          if [ "${{ matrix.pkg_format }}" = "apk" ]; then
+            find sdk/bin -name 'pon-onu-backup*.apk' -exec cp {} artifacts/ \;
+            find sdk/bin -name 'luci-app-pon-onu-backup*.apk' -exec cp {} artifacts/ \;
+            # 资产名带架构，便于 install.sh 按 DISTRIB_ARCH 匹配
+            for f in artifacts/*.apk; do
+              [ -e "$f" ] || continue
+              mv "$f" "$(dirname "$f")/$(basename "$f" .apk)-${{ matrix.arch }}.apk"
+            done
+          else
+            find sdk/bin -name 'pon-onu-backup*.ipk' -exec cp {} artifacts/ \;
+            find sdk/bin -name 'luci-app-pon-onu-backup*.ipk' -exec cp {} artifacts/ \;
+          fi
           ls -lh artifacts/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ipk-${{ matrix.arch }}
-          path: artifacts/*.ipk
+          name: pkg-${{ matrix.arch }}-${{ matrix.pkg_format }}
+          path: artifacts/*
           if-no-files-found: error
 
   release:
@@ -97,7 +115,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download all ipk
+      - name: Download all packages
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -106,7 +124,7 @@ jobs:
       - name: Generate SHA256SUMS
         run: |
           cd dist
-          sha256sum *.ipk > SHA256SUMS
+          sha256sum *.ipk *.apk > SHA256SUMS 2>/dev/null || sha256sum * > SHA256SUMS
           cat SHA256SUMS
 
       - name: Resolve tag
@@ -126,6 +144,7 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*.ipk
+            dist/*.apk
             dist/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

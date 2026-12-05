@@ -30,7 +30,7 @@ git push -u origin main
 
 ## 3. 发布第一个 Release（让一键安装可用）
 
-一键安装脚本和 LuCI 在线更新都从 **GitHub Releases** 下载 `.ipk`。
+一键安装脚本和 LuCI 在线更新都从 **GitHub Releases** 下载安装包，并按设备包管理器自动选择格式：**opkg 用 `.ipk`，apk（OpenWrt 24.10+/SNAPSHOT）用 `.apk`**。
 
 1. 确认 `.github/workflows/release.yml` 里的 OpenWrt SDK 版本/架构匹配你的目标设备。SDK URL 来自 `https://downloads.openwrt.org/releases/<版本>/targets/<target>/<subtarget>/` 目录页里的 `openwrt-sdk-*.tar.zst` 文件名——gcc 版本和 `.tar.zst` 后缀必须与官方一致，写错会 404 导致构建失败。
    - `arch` 字段必须等于目标机 `/etc/openwrt_release` 的 `DISTRIB_ARCH`，`install.sh` 用它匹配 Release 里的 ipk 资产名。
@@ -42,13 +42,13 @@ git push -u origin main
    git push origin v1.0.0
    ```
 
-3. Actions 会自动用 OpenWrt SDK 交叉编译，产出：
-   - `pon-onu-backup_1.0.0_<arch>.ipk`
-   - `luci-app-pon-onu-backup_1.0.0_<arch>.ipk`
+3. Actions 会按 `pkg_format: [ipk, apk]` 矩阵各交叉编译一次，产出（`<arch>` 为 `DISTRIB_ARCH`）：
+   - `pon-onu-backup_1.0.0_<arch>.ipk` / `luci-app-pon-onu-backup_1.0.0.ipk`
+   - `pon-onu-backup-1.0.0-<arch>.apk` / `luci-app-pon-onu-backup-1.0.0-<arch>.apk`
    - `SHA256SUMS`
 4. 在 Actions 页面或 Actions 手动触发（`workflow_dispatch`）可重跑。
 
-> 如果你的设备架构不在矩阵里，在 `release.yml` 的 `matrix.include` 里加一行即可（arch 名要与 ipk 文件名里的一致，install.sh 用该名字匹配）。
+> 如果你的设备架构不在矩阵里，在 `release.yml` 的 `matrix.include` 里加一行即可（arch 名要与资产文件名里的一致，install.sh 用 `DISTRIB_ARCH` 匹配）。
 
 ## 4. 用户一键安装
 
@@ -58,10 +58,13 @@ git push -u origin main
 wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/install.sh | sh
 ```
 
-国内网络会自动走加速镜像回退；若全部失败，可手动下载 ipk 后：
+脚本自动检测包管理器：apk 设备下 `.apk`，opkg 设备下 `.ipk`（可用 `PKG_MANAGER=apk|opkg` 强制指定）。国内网络会自动走加速镜像回退；若全部失败，可手动下载安装包后：
 
 ```sh
+# opkg 设备
 sh install.sh --local ./pon-onu-backup_1.0.0_aarch64_cortex-a53.ipk ./luci-app-pon-onu-backup_1.0.0_aarch64_cortex-a53.ipk
+# apk 设备
+sh install.sh --local ./pon-onu-backup-1.0.0-aarch64_cortex-a53.apk ./luci-app-pon-onu-backup-1.0.0-aarch64_cortex-a53.apk
 ```
 
 一键卸载：
@@ -77,6 +80,6 @@ sh uninstall.sh --purge
 界面「网络 → PON/ONU 备份管理 → 在线更新」提供：
 
 - **检查更新**：读取 GitHub Releases 最新版本
-- **安装更新**：下载并校验 SHA-256 后 opkg 安装全部 ipk
+- **安装更新**：下载并校验 SHA-256 后，按设备包管理器（apk 或 opkg）安装全部对应格式包
 
 国内访问逻辑：先直连，失败后按 `/etc/config/pon-onu-backup` 的 `mirror` 项依次回退（内置 ghproxy / ghfast / gh-proxy 等镜像）。设 `mirror` 为 `direct` 可关闭镜像。

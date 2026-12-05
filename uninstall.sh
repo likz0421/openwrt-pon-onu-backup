@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # 一键卸载 pon-onu-backup + luci-app-pon-onu-backup
+# 自动检测 apk（OpenWrt 24.10+/SNAPSHOT）或 opkg（旧版）；可用 PKG_MANAGER=apk|opkg 强制指定。
 #
 # 用法：
 #   sh uninstall.sh              # 卸载两个包，保留备份与配置（默认）
@@ -10,7 +11,7 @@
 #   sh uninstall.sh --yes        # 跳过确认
 #   sh uninstall.sh --dry-run    # 只打印将执行的操作
 #
-# 环境变量：PON_ONU_PURGE=1, PON_ONU_KEEP_CONFIG=1, PON_ONU_YES=1
+# 环境变量：PON_ONU_PURGE=1, PON_ONU_KEEP_CONFIG=1, PON_ONU_YES=1, PKG_MANAGER=apk|opkg
 
 set -e
 
@@ -31,7 +32,7 @@ warn() { echo "[警告] $*" >&2; }
 die()  { echo "[错误] $*" >&2; exit 1; }
 
 usage() {
-	sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
 	exit 0
 }
 
@@ -46,14 +47,43 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-if [ "$DRY_RUN" != "1" ]; then
-	command -v opkg >/dev/null 2>&1 || die "缺少 opkg，此脚本只能在 OpenWrt 上运行（--dry-run 除外）"
+# 检测包管理器
+PKG_MANAGER="${PKG_MANAGER:-}"
+if [ -n "$PKG_MANAGER" ]; then
+	case "$PKG_MANAGER" in apk|opkg) ;; *) die "PKG_MANAGER 只能是 apk 或 opkg" ;; esac
+elif command -v apk >/dev/null 2>&1; then
+	PKG_MANAGER=apk
+elif command -v opkg >/dev/null 2>&1; then
+	PKG_MANAGER=opkg
 fi
+
+if [ -z "$PKG_MANAGER" ]; then
+	[ "$DRY_RUN" = "1" ] || die "未检测到 apk 或 opkg，此脚本只能在 OpenWrt 上运行（--dry-run 除外）"
+	PKG_MANAGER=opkg
+fi
+
+pkg_list_installed() {
+	if [ "$PKG_MANAGER" = "apk" ]; then
+		apk info -e "$1" >/dev/null 2>&1
+	else
+		opkg list-installed 2>/dev/null | grep -q "^$1 "
+	fi
+}
+
+pkg_remove() {
+	if [ "$PKG_MANAGER" = "apk" ]; then
+		apk del "$1"
+	else
+		opkg remove "$1"
+	fi
+}
+
+log "包管理器: $PKG_MANAGER"
 
 # 列出实际安装了哪些包
 installed=""
 for p in "$PKG_LUCI" "$PKG_CLI"; do
-	if [ "$DRY_RUN" = "1" ] || opkg list-installed 2>/dev/null | grep -q "^$p "; then
+	if [ "$DRY_RUN" = "1" ] || pkg_list_installed "$p"; then
 		installed="$installed $p"
 	fi
 done
@@ -74,7 +104,7 @@ if [ "$ASSUME_YES" != "1" ] && [ "$DRY_RUN" != "1" ]; then
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
-	for p in $installed; do log "opkg remove $p"; done
+	for p in $installed; do log "$PKG_MANAGER del/remove $p"; done
 	[ "$PURGE" = "1" ] && log "rm -rf $BACKUP_DIR $CONFIG_FILE $DEBUG_BUNDLE $IDENTITY_HELPER"
 	exit 0
 fi
@@ -84,7 +114,7 @@ for p in "$PKG_LUCI" "$PKG_CLI"; do
 	case " $installed " in
 		*" $p "*)
 			log "卸载 $p ..."
-			opkg remove "$p" >/dev/null 2>&1 || warn "卸载 $p 失败（可能未安装或依赖问题）"
+			pkg_remove "$p" >/dev/null 2>&1 || warn "卸载 $p 失败（可能未安装或依赖问题）"
 			;;
 	esac
 done
@@ -94,7 +124,6 @@ if [ "$PURGE" = "1" ]; then
 	rm -rf "$BACKUP_DIR"
 	rm -f "$CONFIG_FILE" "$DEBUG_BUNDLE" "$IDENTITY_HELPER"
 elif [ "$KEEP_CONFIG" != "1" ]; then
-	# 默认：保留 /etc/config（opkg 对 conffiles 默认也会保留），只清临时数据
 	log "保留配置文件与备份（如需彻底清除请加 --purge）。"
 fi
 

@@ -93,10 +93,11 @@ install.sh 要点：
 - 自动从 `/proc/cpuinfo` / `uname -m` / `/etc/openwrt_release` 识别架构，从 Release 选对应 ipk；
 - **国内访问**：先直连 GitHub，失败后依次切换 ghproxy / ghfast / gh-proxy 等镜像，全部失败给出手动下载指引；
 - 支持 `--repo` / `--tag` / `--arch` / `--mirror`（自定义镜像）/ `--no-mirror` / `--yes`；
-- 网络实在不通时，手动下载 ipk 后离线安装：`sh install.sh --local ./a.ipk ./b.ipk`；
-- `--dry-run` 可只验证下载与解析、不调用 opkg。
+- **自动识别包管理器**：OpenWrt 24.10+/SNAPSHOT 用 apk（`.apk` 包），旧版用 opkg（`.ipk` 包），脚本按设备上实际存在的命令选择对应格式；也可 `PKG_MANAGER=apk|opkg` 强制指定。
+- 网络实在不通时，手动下载安装包后离线安装：`sh install.sh --local ./a.ipk ./b.ipk`（apk 设备传 `.apk`）；
+- `--dry-run` 可只验证下载与解析、不实际安装。
 
-> **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk`（由 `.github/workflows/release.yml` 在打 tag 时自动构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。
+> **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk` 和 `.apk`（由 `.github/workflows/release.yml` 在打 tag 时同时构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。
 
 **菜单位置**：LuCI → 网络 → PON/ONU 备份管理。
 
@@ -184,8 +185,8 @@ pon-onu-backup update install
 - **国内访问**：先直连 GitHub，失败后按 `mirror` 项依次切换加速镜像（内置 ghproxy / ghfast / gh-proxy）。在 `/etc/config/pon-onu-backup` 设 `option mirror 'https://你的镜像/https://github.com/'` 可自定义，设为 `direct` 关闭镜像。
 - LuCI「在线更新」区的 **检查更新 / 安装更新** 两个按钮即调用此功能，无需命令行。
 - 仅当远端版本（去除 `v` 前缀后按版本号比较）高于当前版本才安装。
-- 下载 `.ipk` 后校验 GitHub 公布的 `sha256:` 摘要和文件大小，再用 `opkg install --force-reinstall` 安装。
-- 一次更新会安装 Release 里的**全部 `.ipk`**（CLI 包 + LuCI 包），避免只更新一半。
+- 按设备包管理器选 `.ipk`（opkg）或 `.apk`（apk），下载后校验 GitHub 公布的 `sha256:` 摘要和文件大小，再安装。
+- 一次更新会安装 Release 里的**全部对应格式包**（CLI 包 + LuCI 包），避免只更新一半。
 - 没有公布 SHA-256 的资产一律拒绝安装。
 
 ---
@@ -222,8 +223,9 @@ Rust 核心有 56 个单元测试，覆盖备份/恢复往返、失败回滚、�
 4. 匿名 `config device` 因只认 section 名而无法识别/删除，会重复创建设备 —— 统一按 `effective_name` 匹配。
 5. 一键配置把 LOID 密码写进 `registration_id`（上游要求 72 位 hex），会被驱动拒绝 —— 改为不写该字段，凭据只进 OMCI/OAM。
 6. 身份写入失败时只回滚身份却声称"UCI 已回滚" —— 现在 UCI 与身份一起回滚，提示如实。
-7. 自更新只装第一个 `.ipk`，LuCI 包不更新 —— 改为安装 Release 内全部 `.ipk`，全部校验通过才开始装。
+7. 自更新只装第一个包，LuCI 包不更新 —— 改为安装 Release 内全部对应格式包，全部校验通过才开始装。
 8. 状态页按扁平字段读取 `ponctl` 输出，实际是分组嵌套，导致整页显示 " - " —— 按真实结构重写渲染。
+9. 只支持 opkg/ipk —— 增加 apk（OpenWrt 24.10+/SNAPSHOT）支持：安装、卸载、自更新自动检测包管理器并选 `.apk`/`.ipk`。
 
 ```sh
 cd pon-onu-backup/src

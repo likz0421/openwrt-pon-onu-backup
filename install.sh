@@ -85,11 +85,54 @@ done
 
 # ---------------------------------------------------------------- 基础检查
 for cmd in wget; do
-	command -v "$cmd" >/dev/null 2>&1 || die "缺少 $cmd，请先安装：opkg update && opkg install wget"
+	command -v "$cmd" >/dev/null 2>&1 || die "缺少 $cmd，请先安装：opkg/apk install wget"
 done
-if [ "$DRY_RUN" != "1" ]; then
-	command -v opkg >/dev/null 2>&1 || die "缺少 opkg，此脚本只能在 OpenWrt 上运行（--dry-run 除外）"
+
+# 自动检测包管理器：OpenWrt 24.10+/SNAPSHOT 用 apk（.apk 包），旧版用 opkg（.ipk 包）。
+# 可通过 PKG_MANAGER=apk|opkg 环境变量强制指定。
+PKG_MANAGER=""
+if [ -n "${PKG_MANAGER:-}" ]; then
+	# 校验强制值
+	case "$PKG_MANAGER" in apk|opkg) ;; *) die "PKG_MANAGER 只能是 apk 或 opkg" ;; esac
+elif command -v apk >/dev/null 2>&1; then
+	PKG_MANAGER=apk
+elif command -v opkg >/dev/null 2>&1; then
+	PKG_MANAGER=opkg
 fi
+
+if [ "$PKG_MANAGER" = "apk" ]; then
+	PKG_EXT=apk
+	PKG_REPO_SUF="apk"
+elif [ "$PKG_MANAGER" = "opkg" ]; then
+	PKG_EXT=ipk
+	PKG_REPO_SUF="ipk"
+else
+	if [ "$DRY_RUN" = "1" ]; then
+		# dry-run 无包管理器时默认按 ipk 解析，便于离线验证
+		PKG_MANAGER=opkg
+		PKG_EXT=ipk
+		PKG_REPO_SUF="ipk"
+	else
+		die "未检测到 apk 或 opkg，此脚本只能在 OpenWrt 上运行（--dry-run 除外）"
+	fi
+fi
+
+pkg_install_cmd() {
+	# pkg_install_cmd <file>
+	if [ "$PKG_MANAGER" = "apk" ]; then
+		apk add --allow-untrusted "$1"
+	else
+		opkg install --force-reinstall "$1"
+	fi
+}
+
+pkg_update() {
+	if [ "$PKG_MANAGER" = "apk" ]; then
+		apk update >/dev/null 2>&1
+	else
+		opkg update >/dev/null 2>&1
+	fi
+}
 
 # wget 在 OpenWrt 上通常是 busybox 版，参数与 GNU wget 不同；统一用 -O。
 fetch() {
@@ -196,11 +239,13 @@ fetch_release_json() {
 	return 1
 }
 
-# 从 release JSON 中提取匹配架构的 .ipk 下载地址（一行一个）
+# 从 release JSON 中提取匹配当前包格式（.ipk / .apk）且匹配架构的下载地址。
+# apk 资产在发布时也带架构名（如 pon-onu-backup-1.0.0-aarch64_cortex-a53.apk），
+# apk add 不关心文件名，这样两种格式可以用同一套架构匹配逻辑。
 extract_urls() {
-	# JSON 里每个 asset 会有 "browser_download_url": "..."；用 tr 把对象拆行
+	local ext="$PKG_EXT"
 	tr ',' '\n' < "$1" \
-		| sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\.ipk\)".*/\1/p' \
+		| sed -n "s/.*\"browser_download_url\"[[:space:]]*:[[:space:]]*\"\([^\"]*\\.${ext}\)\".*/\1/p" \
 		| grep -i -- "$ARCH" || true
 }
 
@@ -233,7 +278,8 @@ log "仓库: $REPO"
 mkdir -p "$WORKDIR"
 
 if [ -n "$LOCAL_IPKS" ]; then
-	log "离线模式：使用本地 ipk"
+	log "离线模式：使用本地安装包"
+	log "包管理器: $PKG_MANAGER（包格式 .$PKG_EXT）"
 	log "OpenWrt 版本: $(detect_version)"
 	IPKS=""
 	for f in $LOCAL_IPKS; do
@@ -246,15 +292,16 @@ else
 	log "OpenWrt 版本: $OWRT_VER"
 	log "目标架构（来自 /etc/openwrt_release 的 DISTRIB_ARCH）: $ARCH"
 
+	log "包管理器: $PKG_MANAGER（包格式 .$PKG_EXT）"
 	log "查询最新 Release（国内加速自动回退）..."
 	fetch_release_json \
-		|| die "无法获取 Release 信息。国内网络请尝试：sh install.sh --mirror <你的镜像前缀>，或手动下载 ipk 后用 --local 安装。"
+		|| die "无法获取 Release 信息。国内网络请尝试：sh install.sh --mirror <你的镜像前缀>，或手动下载安装包后用 --local 安装。"
 
 	RELEASE_TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$WORKDIR/release.json" | head -n1)
 	log "最新版本: $RELEASE_TAG"
 
 	URLS=$(extract_urls "$WORKDIR/release.json")
-	[ -n "$URLS" ] || die "Release 中没有找到匹配架构 $ARCH 的 .ipk 资产。请检查发布资产命名（应包含架构关键字）。"
+	[ -n "$URLS" ] || die "Release 中没有找到匹配架构 $ARCH 的 .$PKG_EXT 资产。请检查发布资产命名（应包含架构关键字）。"
 
 	IPKS=""
 	i=0
@@ -277,16 +324,16 @@ if [ "$ASSUME_YES" != "1" ]; then
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
-	log "--dry-run：跳过 opkg 安装，下载与解析已完成。"
+	log "--dry-run：跳过 $PKG_MANAGER 安装，下载与解析已完成。"
 	exit 0
 fi
 
 log "更新软件源..."
-opkg update >/dev/null 2>&1 || warn "opkg update 失败，继续尝试安装"
+pkg_update || warn "$PKG_MANAGER 更新软件源失败，继续尝试安装"
 
 for ipk in $IPKS; do
 	log "安装 $(basename "$ipk") ..."
-	opkg install --force-reinstall "$ipk" || die "安装失败: $(basename "$ipk")"
+	pkg_install_cmd "$ipk" || die "安装失败: $(basename "$ipk")"
 done
 
 log "安装完成。"

@@ -34,6 +34,49 @@ pub const DEFAULT_DOWNLOAD_MIRRORS: &str = concat!(
     "https://github.moeyy.xyz/https://github.com/"
 );
 
+/// Package manager in use on the device.
+///
+/// OpenWrt 24.10+/SNAPSHOT use apk (`.apk` packages, `apk add`); older
+/// releases use opkg (`.ipk` packages, `opkg install`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageManager {
+    Apk,
+    Opkg,
+}
+
+impl PackageManager {
+    pub fn extension(self) -> &'static str {
+        match self {
+            PackageManager::Apk => "apk",
+            PackageManager::Opkg => "ipk",
+        }
+    }
+
+    /// Detect from the installed commands. Falls back to opkg when neither is
+    /// present (e.g. a build host), so callers can still reason about assets.
+    pub fn detect<P: Platform>(platform: &P) -> Self {
+        if platform.file_exists("/usr/bin/apk") || platform.file_exists("/sbin/apk") {
+            PackageManager::Apk
+        } else {
+            PackageManager::Opkg
+        }
+    }
+
+    /// Command and base arguments used to install a local package file.
+    fn install_args(self, path: &str) -> (&'static str, Vec<String>) {
+        match self {
+            PackageManager::Apk => (
+                "/usr/bin/apk",
+                vec!["add".into(), "--allow-untrusted".into(), path.into()],
+            ),
+            PackageManager::Opkg => (
+                "/sbin/opkg",
+                vec!["install".into(), "--force-reinstall".into(), path.into()],
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
     pub tag_name: String,
@@ -309,21 +352,34 @@ pub fn check<P: Platform>(platform: &P, repo: &str) -> Result<UpdateInfo> {
     })
 }
 
-/// Pick the first asset whose name ends in `.ipk` (used for display).
+/// Pick the first installable asset (`.ipk` or `.apk`) for display purposes.
 pub fn pick_asset(release: &Release) -> Option<&Asset> {
-    pick_assets(release).into_iter().next()
+    pick_assets_any(release).into_iter().next()
 }
 
-/// All `.ipk` assets in the release.
-///
-/// The tool ships two packages (`pon-onu-backup` and the LuCI app); installing
-/// only the first would update the CLI but leave the web UI stale, so every
-/// `.ipk` must be installed.
-pub fn pick_assets(release: &Release) -> Vec<&Asset> {
+/// All installable assets (`.ipk` and `.apk`) in the release.
+pub fn pick_assets_any(release: &Release) -> Vec<&Asset> {
     release
         .assets
         .iter()
-        .filter(|a| a.name.to_ascii_lowercase().ends_with(".ipk"))
+        .filter(|a| {
+            let name = a.name.to_ascii_lowercase();
+            name.ends_with(".ipk") || name.ends_with(".apk")
+        })
+        .collect()
+}
+
+/// All assets matching a specific package extension (e.g. `ipk` or `apk`).
+///
+/// The tool ships two packages (`pon-onu-backup` and the LuCI app); installing
+/// only the first would update the CLI but leave the web UI stale, so every
+/// matching package must be installed.
+pub fn pick_assets<'a>(release: &'a Release, extension: &str) -> Vec<&'a Asset> {
+    let suffix = format!(".{}", extension.to_ascii_lowercase());
+    release
+        .assets
+        .iter()
+        .filter(|a| a.name.to_ascii_lowercase().ends_with(&suffix))
         .collect()
 }
 
@@ -337,11 +393,14 @@ pub fn install<P: Platform>(platform: &P, repo: &str) -> Result<String> {
         ));
     }
 
-    let assets = pick_assets(&release);
+    let pm = PackageManager::detect(platform);
+    let assets = pick_assets(&release, pm.extension());
     if assets.is_empty() {
         return Err(Error::Update(format!(
-            "release {} has no .ipk asset; publish a built package first",
-            release.tag_name
+            "release {} has no .{} asset for this device ({}); publish a built package first",
+            release.tag_name,
+            pm.extension(),
+            if pm == PackageManager::Apk { "apk" } else { "opkg" }
         )));
     }
 
@@ -394,10 +453,13 @@ pub fn install<P: Platform>(platform: &P, repo: &str) -> Result<String> {
             )));
         }
 
-        let out = platform.run("/sbin/opkg", &["install", "--force-reinstall", &path])?;
+        let (program, args) = pm.install_args(&path);
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = platform.run(program, &arg_refs)?;
         if !out.success {
             return Err(Error::Update(format!(
-                "opkg install failed for {}: {}",
+                "{} install failed for {}: {}",
+                if pm == PackageManager::Apk { "apk" } else { "opkg" },
                 asset.name,
                 if out.stderr_text().is_empty() {
                     out.stdout_text()
@@ -544,9 +606,9 @@ mod tests {
     }
 
     #[test]
-    fn picks_every_ipk_asset() {
-        // Both the CLI and the LuCI package must be updated, so install() has to
-        // act on the full .ipk list, not just the first one.
+    fn picks_assets_by_package_format() {
+        // Both the CLI and the LuCI package must be updated, and apk/ipk
+        // assets must be selected independently for their package manager.
         let asset = |name: &str, url: &str| Asset {
             name: name.into(),
             browser_download_url: url.into(),
@@ -560,12 +622,33 @@ mod tests {
             assets: vec![
                 asset("pon-onu-backup_2.0.0_aarch64.ipk", "https://example.invalid/a.ipk"),
                 asset("luci-app-pon-onu-backup_2.0.0.ipk", "https://example.invalid/b.ipk"),
+                asset("pon-onu-backup-2.0.0-aarch64.apk", "https://example.invalid/a.apk"),
+                asset("luci-app-pon-onu-backup-2.0.0.apk", "https://example.invalid/b.apk"),
                 asset("SHA256SUMS", "https://example.invalid/c"),
             ],
         };
-        let all = pick_assets(&release);
-        assert_eq!(all.len(), 2);
+        let ipks = pick_assets(&release, "ipk");
+        assert_eq!(ipks.len(), 2);
+        let apks = pick_assets(&release, "apk");
+        assert_eq!(apks.len(), 2);
+        assert!(pick_assets_any(&release).len() >= 4);
         assert_eq!(pick_asset(&release).unwrap().name, "pon-onu-backup_2.0.0_aarch64.ipk");
+    }
+
+    #[test]
+    fn detects_package_manager_and_install_args() {
+        let apk = MockPlatform::new().with_file("/usr/bin/apk", b"");
+        assert_eq!(PackageManager::detect(&apk), PackageManager::Apk);
+        assert_eq!(PackageManager::Apk.extension(), "apk");
+        let (prog, args) = PackageManager::Apk.install_args("/tmp/x.apk");
+        assert_eq!(prog, "/usr/bin/apk");
+        assert_eq!(args, ["add", "--allow-untrusted", "/tmp/x.apk"]);
+
+        let opkg = MockPlatform::new().with_file("/sbin/opkg", b"");
+        assert_eq!(PackageManager::detect(&opkg), PackageManager::Opkg);
+        let (prog, args) = PackageManager::Opkg.install_args("/tmp/x.ipk");
+        assert_eq!(prog, "/sbin/opkg");
+        assert_eq!(args, ["install", "--force-reinstall", "/tmp/x.ipk"]);
     }
 
     #[test]
