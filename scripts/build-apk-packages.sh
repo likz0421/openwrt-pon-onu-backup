@@ -15,7 +15,7 @@ $REPO_BASE/v3.20/main
 $REPO_BASE/v3.20/community
 EOF
 for i in 1 2 3 4 5; do
-	apk add --no-cache abuild tar openssl build-base python3 >/dev/null 2>&1 && break
+	apk add --no-cache abuild tar openssl build-base >/dev/null 2>&1 && break
 	sleep 2
 done
 adduser -D builder 2>/dev/null || true
