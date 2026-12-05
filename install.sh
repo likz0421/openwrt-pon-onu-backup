@@ -168,7 +168,11 @@ detect_arch() {
 	[ -n "$ARCH" ] && { echo "$ARCH"; return 0; }
 	if [ -f /etc/openwrt_release ]; then
 		local da
-		da=$(sed -n "s/^DISTRIB_ARCH=//; s/^['\"]//; s/['\"]$//p" /etc/openwrt_release 2>/dev/null | head -n1)
+		# 必须先用 grep 锚定 ^DISTRIB_ARCH= 行再清理引号。
+		# 不能用 sed -n 's/.../p'：p 标志会在每条替换后打印，
+		# 例如 s/['"]$//p 会把 DISTRIB_ID='PonWrt' 这种非目标行也打印出来。
+		da=$(grep -m1 '^DISTRIB_ARCH=' /etc/openwrt_release 2>/dev/null \
+			| sed "s/^DISTRIB_ARCH=//; s/^['\"]//; s/['\"]$//")
 		[ -n "$da" ] && { echo "$da"; return 0; }
 	fi
 	local model cpu
@@ -190,7 +194,9 @@ detect_arch() {
 detect_version() {
 	[ -f /etc/openwrt_release ] || { echo "unknown"; return 0; }
 	local dv
-	dv=$(sed -n "s/^DISTRIB_RELEASE=//; s/^['\"]//; s/['\"]$//p" /etc/openwrt_release 2>/dev/null | head -n1)
+	# 同 detect_arch：先 grep 锚定目标行，避免 sed 的 p 标志误打印其它行
+	dv=$(grep -m1 '^DISTRIB_RELEASE=' /etc/openwrt_release 2>/dev/null \
+		| sed "s/^DISTRIB_RELEASE=//; s/^['\"]//; s/['\"]$//")
 	[ -n "$dv" ] && echo "$dv" || echo "unknown"
 }
 
@@ -396,6 +402,7 @@ do_download() {
 
 show_status() {
 	log 状态 "PON/ONU 插件状态"
+	info "系统标识：$(grep -m1 '^DISTRIB_ID=' /etc/openwrt_release 2>/dev/null | sed "s/^DISTRIB_ID=//; s/^['\"]//; s/['\"]$//" || echo unknown)"
 	info "OpenWrt 版本：$(detect_version)"
 	info "架构：$(detect_arch || echo 未知)"
 	info "包管理器：$PKG_MANAGER（包格式 .$PKG_EXT）"
