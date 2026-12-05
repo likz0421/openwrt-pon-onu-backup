@@ -31,6 +31,16 @@ log()  { echo "[卸载] $*"; }
 warn() { echo "[警告] $*" >&2; }
 die()  { echo "[错误] $*" >&2; exit 1; }
 
+# wget|sh 时 stdin 是脚本管道，必须从 /dev/tty 读；用子 shell exec 探测
+# （不能用 ":" 这类 special builtin，否则重定向失败会让 ash 退出整个脚本）。
+tty_ready() { ( exec 3</dev/tty ) 2>/dev/null; }
+read_input() {
+	if tty_ready && read -r "$@" < /dev/tty; then
+		return 0
+	fi
+	read -r "$@"
+}
+
 usage() {
 	sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
 	exit 0
@@ -99,7 +109,8 @@ echo "将卸载：$installed"
 
 if [ "$ASSUME_YES" != "1" ] && [ "$DRY_RUN" != "1" ]; then
 	printf "继续？[y/N] "
-	read -r answer
+	answer=""
+	read_input answer || answer=""
 	case "$answer" in y|Y|yes|YES) ;; *) echo "已取消"; exit 0 ;; esac
 fi
 

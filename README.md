@@ -75,13 +75,36 @@
 
 ## 一键安装 / 一键卸载（推荐）
 
-在 OpenWrt 设备上，一条命令安装（自动识别架构、国内加速自动回退）：
+在 OpenWrt 设备上，一条命令打开**交互菜单**（数字选择，安装/卸载/状态/下载都在里面）：
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/install.sh | sh
 ```
 
-一条命令卸载（默认保留配置与备份，`--purge` 彻底清除）：
+菜单会先显示设备架构、包管理器、已安装状态，然后：
+
+```
+  1) 安装 / 更新插件
+  2) 卸载插件          → 子菜单：保留配置 / 彻底清除 / 只卸 LuCI / 只卸 CLI
+  3) 查看当前状态与版本
+  4) 下载安装包到本地（离线备用）
+  5) 查看使用说明
+  0) 退出
+```
+
+> 管道方式（`wget | sh`）下脚本从 `/dev/tty` 读取你的数字选择，所以能正常交互。
+
+也可跳过菜单、直接用命令行参数（自动化/一键调用）：
+
+```sh
+sh install.sh --install --yes            # 静默安装/更新
+sh install.sh --uninstall --purge        # 卸载并清除配置与备份
+sh install.sh --status                   # 只看状态
+sh install.sh --download                 # 只下载不安装
+sh install.sh --local ./a.apk ./b.apk    # 离线安装本地包
+```
+
+独立的卸载脚本仍然保留（默认保留配置与备份）：
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/likz0421/openwrt-pon-onu-backup/main/uninstall.sh | sh
@@ -91,11 +114,10 @@ sh uninstall.sh --purge      # 可选：连备份和配置一起删
 install.sh 要点：
 
 - 优先读 `/etc/openwrt_release` 的 `DISTRIB_ARCH` 识别架构（最准确，避免把 `aarch64_generic` 误判成 `aarch64_cortex-a53`），读不到才回退 CPU 信息；从 Release 选对应包；
-- **国内访问**：先直连 GitHub，失败后依次切换 ghproxy / ghfast / gh-proxy 等镜像，全部失败给出手动下载指引；
-- 支持 `--repo` / `--tag` / `--arch` / `--mirror`（自定义镜像）/ `--no-mirror` / `--yes`；
-- **自动识别包管理器**：OpenWrt 24.10+/SNAPSHOT 用 apk（`.apk` 包），旧版用 opkg（`.ipk` 包），脚本按设备上实际存在的命令选择对应格式；也可 `PKG_MANAGER=apk|opkg` 强制指定。
-- 网络实在不通时，手动下载安装包后离线安装：`sh install.sh --local ./a.ipk ./b.ipk`（apk 设备传 `.apk`）；
-- `--dry-run` 可只验证下载与解析、不实际安装。
+- **国内访问**：先直连 GitHub，失败后依次切换 ghproxy / ghfast / gh-proxy 等镜像；
+- **下载强校验**：按 GitHub 公布的 `size` + `sha256` 逐包校验，被镜像截断/篡改的包一律拒绝。解析兼容单行与多行 JSON（部分国内镜像会返回美化后的多行 JSON）；
+- 支持 `--repo` / `--tag` / `--arch` / `--mirror`（自定义镜像）/ `--no-mirror` / `--yes` / `--dry-run`；
+- **自动识别包管理器**：OpenWrt 24.10+/SNAPSHOT 用 apk（`.apk`），旧版用 opkg（`.ipk`），按设备上实际命令选择；也可 `PKG_MANAGER=apk|opkg` 强制指定。
 
 > **前提**：仓库的 GitHub Releases 里必须有编译好的 `.ipk` 和 `.apk`（由 `.github/workflows/release.yml` 在打 tag 时同时构建）。发布步骤见 [docs/PUBLISH.md](docs/PUBLISH.md)。
 
