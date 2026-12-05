@@ -250,22 +250,49 @@ extract_urls() {
 		| grep -i -- "$ARCH" || true
 }
 
-# 下载（直连 -> 自定义镜像 -> 内置镜像），失败返回 1
+# 从 release JSON 取指定 URL 资产的期望 size 与 sha256（GitHub 会自动公布 digest）
+asset_meta() {
+	# asset_meta <release.json> <url>  -> 输出 "size sha256hex"
+	local json="$1" url="$2" line size digest
+	line=$(tr '{' '\n' < "$json" | grep -F "\"$url\"" | head -n1)
+	size=$(echo "$line" | sed -n 's/.*"size"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+	digest=$(echo "$line" | sed -n 's/.*"digest"[[:space:]]*:[[:space:]]*"sha256:\([0-9a-fA-F]*\)".*/\1/p')
+	echo "${size:-0} ${digest:-}"
+}
+
+# 校验下载文件：优先 SHA-256（GitHub digest），否则退回 size
+verify_download() {
+	# verify_download <file> <expected_size> <expected_sha256>
+	local file="$1" esize="$2" edigest="$3" actual
+	[ -s "$file" ] || return 1
+	if [ "$esize" -gt 0 ]; then
+		actual=$(wc -c < "$file" | tr -d ' ')
+		[ "$actual" = "$esize" ] || return 1
+	fi
+	if [ -n "$edigest" ] && command -v sha256sum >/dev/null 2>&1; then
+		actual=$(sha256sum "$file" 2>/dev/null | cut -d' ' -f1)
+		[ "$(echo "$actual" | tr 'A-Z' 'a-z')" = "$(echo "$edigest" | tr 'A-Z' 'a-z')" ] || return 1
+	fi
+	return 0
+}
+
+# 下载（直连 -> 自定义镜像 -> 内置镜像），每个源下载后都校验完整性，
+# 防止某些加速镜像截断内容导致装上损坏的包。
 download_ipk() {
-	local url="$1" out="$2"
+	local url="$1" out="$2" esize="$3" edigest="$4"
 	rm -f "$out"
 
-	if fetch "$url" "$out" && [ -s "$out" ]; then return 0; fi
+	if fetch "$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 	rm -f "$out"
 
 	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
-		if fetch "$MIRROR$url" "$out" && [ -s "$out" ]; then return 0; fi
+		if fetch "$MIRROR$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 		rm -f "$out"
 	fi
 
 	if [ "$NO_MIRROR" != "1" ]; then
 		for m in $GITHUB_MIRRORS; do
-			if fetch "$m$url" "$out" && [ -s "$out" ]; then return 0; fi
+			if fetch "$m$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 			rm -f "$out"
 		done
 	fi
@@ -309,9 +336,13 @@ else
 	for url in $URLS; do
 		i=$((i+1))
 		name=$(basename "$url")
-		log "下载 $name ..."
+		meta=$(asset_meta "$WORKDIR/release.json" "$url")
+		esize=$(echo "$meta" | cut -d' ' -f1)
+		edigest=$(echo "$meta" | cut -d' ' -f2)
+		log "下载 $name（期望 ${esize} 字节）..."
 		out="$WORKDIR/$name"
-		download_ipk "$url" "$out" || die "下载失败: $name。可手动下载后用 --local 安装。"
+		download_ipk "$url" "$out" "$esize" "$edigest" \
+			|| die "下载失败或校验不通过: $name。可手动下载后用 --local 安装。"
 		IPKS="$IPKS $out"
 	done
 fi
