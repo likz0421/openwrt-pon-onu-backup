@@ -1,8 +1,10 @@
 name: Build & Release (ipk + apk)
 
-# 打 tag（如 v1.0.0）时用 OpenWrt SDK 交叉编译 Rust 后端 + LuCI 前端，
-# 同时产出 opkg 用的 .ipk 和 apk 用的 .apk，作为 Release 资产上传。
-# install.sh / uninstall.sh / LuCI 在线更新会自动按设备上的包管理器选对应格式。
+# 打 tag（如 v1.0.2）时：
+#   1) 用 cross（Docker）交叉编译静态 musl 二进制
+#   2) 用 scripts/build-packages.py 构造 opkg .ipk 和 apk-tools .apk
+#   3) 发布到 GitHub Release
+# 不依赖 OpenWrt SDK（SDK 编不了 Rust：缺 rust/host 工具链）。
 on:
   push:
     tags:
@@ -10,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build (e.g. v1.0.0)'
+        description: 'Tag to build (e.g. v1.0.2)'
         required: true
 
 permissions:
@@ -18,92 +20,57 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.arch }} (${{ matrix.pkg_format }})
+    name: Build ${{ matrix.arch }}
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        pkg_format: [ipk, apk]
         include:
-          # arch 必须等于目标机 /etc/openwrt_release 的 DISTRIB_ARCH，
-          # install.sh 用它匹配 Release 资产名。
+          # arch = 目标机 /etc/openwrt_release 的 DISTRIB_ARCH；
+          # rust_target 用于 cross 交叉编译，二者一一对应。
           - arch: aarch64_cortex-a53
-            sdk: openwrt-sdk-24.10.0-armsr-armv8_gcc-13.3.0_musl.Linux-x86_64
-            sdk_url: https://downloads.openwrt.org/releases/24.10.0/targets/armsr/armv8/openwrt-sdk-24.10.0-armsr-armv8_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: aarch64-unknown-linux-musl
           - arch: x86_64
-            sdk: openwrt-sdk-24.10.0-x86-64_gcc-13.3.0_musl.Linux-x86_64
-            sdk_url: https://downloads.openwrt.org/releases/24.10.0/targets/x86/64/openwrt-sdk-24.10.0-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+            rust_target: x86_64-unknown-linux-musl
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          path: src
 
-      - name: Install host dependencies
+      - name: Install Rust + cross
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential libncurses5-dev gawk git \
-            libssl-dev gettext unzip zlib1g-dev file wget xz-utils zstd python3
+          rustup toolchain install stable --profile minimal
+          cargo install cross --locked
 
-      - name: Download OpenWrt SDK
+      - name: Build static binary with cross
+        working-directory: pon-onu-backup/src
         run: |
-          wget -q "${{ matrix.sdk_url }}" -O sdk.tar.zst
-          mkdir -p sdk
-          tar --zstd -xf sdk.tar.zst -C sdk --strip-components=1
+          cross build --release --target ${{ matrix.rust_target }}
+          file target/${{ matrix.rust_target }}/release/pon-onu-backup
 
-      - name: Prepare packages
+      - name: Prepare package assets
         run: |
-          cp -a src/pon-onu-backup sdk/package/
-          cp -a src/luci-app-pon-onu-backup sdk/package/
+          mkdir -p /tmp/assets
+          cp pon-onu-backup/files/pon-onu-backup-identity /tmp/assets/
+          cp pon-onu-backup/files/pon-onu-backup.config /tmp/assets/pon-onu-backup.config
+          cp luci-app-pon-onu-backup/root/usr/share/luci/menu.d/luci-app-pon-onu-backup.json /tmp/assets/menu.json
+          cp luci-app-pon-onu-backup/root/usr/share/rpcd/acl.d/luci-app-pon-onu-backup.json /tmp/assets/acl.json
+          cp luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/main.js /tmp/assets/main.js
+          cp luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css /tmp/assets/style.css
 
-      - name: Configure feeds
-        working-directory: sdk
-        run: |
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
-
-      - name: Enable packages
-        working-directory: sdk
-        run: |
-          make defconfig
-          echo "CONFIG_PACKAGE_pon-onu-backup=y" >> .config
-          echo "CONFIG_PACKAGE_luci-app-pon-onu-backup=y" >> .config
-          # 24.10 用 CONFIG_USE_APK 选择包格式：apk 与 opkg 各构建一次
-          if [ "${{ matrix.pkg_format }}" = "apk" ]; then
-            echo "CONFIG_USE_APK=y" >> .config
-          else
-            echo "CONFIG_USE_APK=n" >> .config
-          fi
-          make defconfig
-
-      - name: Build packages
-        working-directory: sdk
-        run: |
-          make -j$(nproc) package/pon-onu-backup/compile
-          make -j$(nproc) package/luci-app-pon-onu-backup/compile
-
-      - name: Collect packages
+      - name: Build ipk + apk packages
         run: |
           mkdir -p artifacts
-          if [ "${{ matrix.pkg_format }}" = "apk" ]; then
-            find sdk/bin -name 'pon-onu-backup*.apk' -exec cp {} artifacts/ \;
-            find sdk/bin -name 'luci-app-pon-onu-backup*.apk' -exec cp {} artifacts/ \;
-            # 资产名带架构，便于 install.sh 按 DISTRIB_ARCH 匹配
-            for f in artifacts/*.apk; do
-              [ -e "$f" ] || continue
-              mv "$f" "$(dirname "$f")/$(basename "$f" .apk)-${{ matrix.arch }}.apk"
-            done
-          else
-            find sdk/bin -name 'pon-onu-backup*.ipk' -exec cp {} artifacts/ \;
-            find sdk/bin -name 'luci-app-pon-onu-backup*.ipk' -exec cp {} artifacts/ \;
-          fi
-          ls -lh artifacts/
+          PACKAGE_ASSETS_DIR=/tmp/assets python3 scripts/build-packages.py \
+            --bin pon-onu-backup/src/target/${{ matrix.rust_target }}/release/pon-onu-backup \
+            --arch ${{ matrix.arch }} \
+            --version 1.0.0 --release 1 \
+            --outdir artifacts --format both
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pkg-${{ matrix.arch }}-${{ matrix.pkg_format }}
+          name: pkg-${{ matrix.arch }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -124,7 +91,7 @@ jobs:
       - name: Generate SHA256SUMS
         run: |
           cd dist
-          sha256sum *.ipk *.apk > SHA256SUMS 2>/dev/null || sha256sum * > SHA256SUMS
+          sha256sum *.ipk *.apk > SHA256SUMS
           cat SHA256SUMS
 
       - name: Resolve tag
