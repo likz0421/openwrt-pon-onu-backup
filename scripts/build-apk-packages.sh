@@ -70,12 +70,13 @@ apk mkpkg \
 echo "=== apk 产物 ==="
 find "$OUT" -name '*.apk' -exec ls -lh {} \;
 
-# 校验：v3 包魔数必须是 ADBd，且能被 apk 工具读取
+# 校验：v3 包魔数必须是 ADBd。
+# 注意：不要在这里 apk add 安装做自检——交叉架构包（如构建机 x86_64 上
+# 生成的 aarch64_cortex-a53 包）在构建机上无法安装，会误报失败。
+# 包的安装兼容性由 CI 另一条同架构 job 和发布后的实际安装验证保证。
 for f in "$OUT"/*.apk; do
 	magic=$(dd if="$f" bs=1 count=4 2>/dev/null)
 	[ "$magic" = "ADBd" ] || { echo "BAD apk v3 magic: $f = $magic" >&2; exit 1; }
-	apk add --allow-untrusted --no-network "$f" >/dev/null 2>&1 \
-		|| { echo "apk cannot install generated package: $f" >&2; exit 1; }
-	apk del pon-onu-backup luci-app-pon-onu-backup >/dev/null 2>&1 || true
+	[ -s "$f" ] || { echo "empty apk package: $f" >&2; exit 1; }
 done
-echo "所有 apk v3 包自检通过（ADBd 魔数 + 真实 apk 可安装）"
+echo "所有 apk v3 包自检通过（ADBd 魔数 + 非空）"
