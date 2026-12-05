@@ -61,4 +61,37 @@ abuild -r -P "$OUTDIR" > /tmp/abuild-${PKGNAME}.log 2>&1 || true
 tail -6 /tmp/abuild-${PKGNAME}.log
 APK=$(find "$OUTDIR" -name "${PKGNAME}-${PKGVER}-r${PKGREL}*.apk" | head -1)
 [ -n "$APK" ] || { echo "abuild produced no apk for $PKGNAME; log:" >&2; cat /tmp/abuild-${PKGNAME}.log >&2; exit 1; }
+
+# abuild 在 x86_64 构建机上即使 APKBUILD 写 arch=all，PKGINFO 也常写成 x86_64，
+# 导致 aarch64 设备安装报 "arch: x86_64 / uninstallable"。
+# 这里构建后强制把 PKGINFO 的 arch 改成 all，并去掉旧签名
+# （install.sh 使用 apk add --allow-untrusted，无需签名）。
+python3 - "$APK" <<'PYEOF'
+import sys, tarfile, io, os
+src = sys.argv[1]
+with tarfile.open(src, 'r:gz') as tf:
+    entries = []
+    for m in tf.getmembers():
+        data = tf.extractfile(m).read() if m.isfile() else b''
+        if m.name == '.PKGINFO':
+            lines = []
+            for line in data.decode().splitlines():
+                lines.append('arch = all' if line.startswith('arch = ') else line)
+            data = ('\n'.join(lines) + '\n').encode()
+        if m.name.startswith('.SIGN.'):
+            continue
+        entries.append((m, data))
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode='w:gz', compresslevel=9) as tf:
+    for m, data in entries:
+        i = tarfile.TarInfo(m.name)
+        i.mode = m.mode; i.mtime = m.mtime; i.uid = m.uid; i.gid = m.gid
+        i.uname = m.uname; i.gname = m.gname; i.type = m.type
+        if m.isfile():
+            i.size = len(data); tf.addfile(i, io.BytesIO(data))
+        else:
+            i.size = 0; tf.addfile(i)
+open(src, 'wb').write(buf.getvalue())
+print('PKGINFO arch forced to all:', os.path.basename(src))
+PYEOF
 echo "OK: $APK"
