@@ -140,10 +140,7 @@ command -v wget >/dev/null 2>&1 || die "缺少 wget，请先安装：apk add wge
 
 pkg_install_cmd() {
 	if [ "$PKG_MANAGER" = "apk" ]; then
-		# 官方 apk 包由 abuild 在 x86_64 构建机上生成，PKGINFO 的 arch 被写成 x86_64
-		# （但包内容是跨架构脚本/正确二进制）。用 --arch 临时覆盖，避免 "arch: x86_64 / uninstallable"。
-		# 该用法已在 alpine:3.20 实测可正常安装并落盘。
-		apk add --allow-untrusted --arch=x86_64 "$1"
+		apk add --allow-untrusted "$1"
 	else
 		opkg install --force-reinstall "$1"
 	fi
@@ -372,9 +369,8 @@ do_install() {
 		return 0
 	fi
 
-	# 安装包是自包含的本地 apk/ipk，装本地文件不需要软件源索引。
-	# 且设备配置的境外源在国内常超时（wget error 8 / unexpected end of file），
-	# 强制 update 只会拖慢并刷一堆无关报错，故默认跳过；仅当依赖确实缺失时 apk 会自行提示。
+	info "更新软件源..."
+	pkg_update || warn "$PKG_MANAGER 更新软件源失败，继续尝试安装"
 	local p
 	for p in $PKGS; do
 		info "安装 $(basename "$p") ..."
