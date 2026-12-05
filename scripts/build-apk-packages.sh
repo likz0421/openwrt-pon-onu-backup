@@ -38,11 +38,17 @@ cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup
 cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css" /tmp/pluci/luci-static/resources/view/pon-onu-backup/
 chmod -R a+rX /tmp/pluci
 
+# APK 包是纯文件归档，内容与架构无关（二进制已由 cross 交叉编译好）。
+# abuild 会拒绝在非本机架构上构建，因此包内 arch 统一用 "all"；
+# 资产文件名仍带 DISTRIB_ARCH，供 install.sh 按设备架构挑选。
+APKARCH=all
+echo "DISTRIB_ARCH=$ARCH -> apk arch=$APKARCH (asset name still carries $ARCH)"
+
 mkdir -p "$OUT"
 chmod 777 "$OUT"
 su builder -c "export HOME=/home/builder; cd /tmp; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pcli pon-onu-backup 1.0.0 1 $ARCH PON-ONU-manager $OUT; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pluci luci-app-pon-onu-backup 1.0.0 1 $ARCH LuCI-for-pon-onu-backup $OUT" || true
+  sh $WS/scripts/apk-build-in-container.sh /tmp/pcli pon-onu-backup 1.0.0 1 $APKARCH PON-ONU-manager $OUT; \
+  sh $WS/scripts/apk-build-in-container.sh /tmp/pluci luci-app-pon-onu-backup 1.0.0 1 $APKARCH LuCI-for-pon-onu-backup $OUT" || true
 
 # 资产名带架构，便于 install.sh 用 DISTRIB_ARCH 匹配
 for f in $(find "$OUT" -name '*.apk'); do

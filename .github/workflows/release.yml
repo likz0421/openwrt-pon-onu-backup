@@ -54,7 +54,7 @@ jobs:
           PACKAGE_ASSETS_DIR=/tmp/assets python3 scripts/build-packages.py \
             --bin pon-onu-backup/src/target/${{ matrix.rust_target }}/release/pon-onu-backup \
             --arch ${{ matrix.arch }} --version 1.0.0 --release 1 \
-            --outdir artifacts --format ipk
+            --outdir artifacts
       - uses: actions/upload-artifact@v4
         with:
           name: ipk-${{ matrix.arch }}

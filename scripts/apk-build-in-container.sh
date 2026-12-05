@@ -37,7 +37,9 @@ pkgdesc="$DESC"
 url="https://github.com/likz0421/openwrt-pon-onu-backup"
 arch="$ARCH"
 license="GPL-2.0-only"
-options="!check"
+# !archcheck: apk is a pure file archive; the binary inside was cross-compiled
+# by cross, so abuild must not require the host arch to match APK arch.
+options="!check !archcheck"
 source="$SRCTAR"
 sha256sums="$SHA"
 package() {
