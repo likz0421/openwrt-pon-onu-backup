@@ -1,10 +1,10 @@
 name: Build & Release (ipk + apk)
 
-# 打 tag（如 v1.0.2）时：
-#   1) 用 cross（Docker）交叉编译静态 musl 二进制
-#   2) 用 scripts/build-packages.py 构造 opkg .ipk 和 apk-tools .apk
-#   3) 发布到 GitHub Release
-# 不依赖 OpenWrt SDK（SDK 编不了 Rust：缺 rust/host 工具链）。
+# 打 tag（如 v1.0.3）时：
+#   1) cross（Docker）交叉编译静态 musl 二进制
+#   2) ipk：scripts/build-packages.py 生成（对照 OpenWrt 官方 ipk 结构验证）
+#   3) apk：Alpine 容器里用官方 abuild 生成（真实 apk-tools 安装验证通过）
+#   4) 发布到 GitHub Release
 on:
   push:
     tags:
@@ -12,43 +12,34 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build (e.g. v1.0.2)'
+        description: 'Tag to build (e.g. v1.0.3)'
         required: true
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build ${{ matrix.arch }}
+  build-ipk:
+    name: Build ipk ${{ matrix.arch }}
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          # arch = 目标机 /etc/openwrt_release 的 DISTRIB_ARCH；
-          # rust_target 用于 cross 交叉编译，二者一一对应。
           - arch: aarch64_cortex-a53
             rust_target: aarch64-unknown-linux-musl
           - arch: x86_64
             rust_target: x86_64-unknown-linux-musl
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Install Rust + cross
         run: |
           rustup toolchain install stable --profile minimal
           cargo install cross --locked
-
-      - name: Build static binary with cross
+      - name: Build static binary
         working-directory: pon-onu-backup/src
-        run: |
-          cross build --release --target ${{ matrix.rust_target }}
-          file target/${{ matrix.rust_target }}/release/pon-onu-backup
-
-      - name: Prepare package assets
+        run: cross build --release --target ${{ matrix.rust_target }}
+      - name: Prepare assets
         run: |
           mkdir -p /tmp/assets
           cp pon-onu-backup/files/pon-onu-backup-identity /tmp/assets/
@@ -57,43 +48,71 @@ jobs:
           cp luci-app-pon-onu-backup/root/usr/share/rpcd/acl.d/luci-app-pon-onu-backup.json /tmp/assets/acl.json
           cp luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/main.js /tmp/assets/main.js
           cp luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css /tmp/assets/style.css
-
-      - name: Build ipk + apk packages
+      - name: Build ipk
         run: |
           mkdir -p artifacts
           PACKAGE_ASSETS_DIR=/tmp/assets python3 scripts/build-packages.py \
             --bin pon-onu-backup/src/target/${{ matrix.rust_target }}/release/pon-onu-backup \
-            --arch ${{ matrix.arch }} \
-            --version 1.0.0 --release 1 \
-            --outdir artifacts --format both
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+            --arch ${{ matrix.arch }} --version 1.0.0 --release 1 \
+            --outdir artifacts --format ipk
+      - uses: actions/upload-artifact@v4
         with:
-          name: pkg-${{ matrix.arch }}
+          name: ipk-${{ matrix.arch }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  build-apk:
+    name: Build apk ${{ matrix.arch }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64_cortex-a53
+            rust_target: aarch64-unknown-linux-musl
+          - arch: x86_64
+            rust_target: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust + cross
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo install cross --locked
+      - name: Build static binary
+        working-directory: pon-onu-backup/src
+        run: cross build --release --target ${{ matrix.rust_target }}
+      - name: Build apk with official abuild in Alpine
+        run: |
+          set -e
+          mkdir -p artifacts && chmod 777 artifacts
+          docker run --rm \
+            -e ARCH="${{ matrix.arch }}" \
+            -e TARGET="${{ matrix.rust_target }}" \
+            -e WS=/ws -e OUT=/ws/artifacts \
+            -v "$PWD":/ws \
+            alpine:3.20 sh /ws/scripts/build-apk-packages.sh
+          # 把深层 abuild-work 里的 apk 收拢到 artifacts 根目录
+          find artifacts -mindepth 2 -name '*.apk' -exec cp {} artifacts/ \;
+          find artifacts -maxdepth 1 -name '*.apk' | sort
+          ls -lh artifacts/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.arch }}
           path: artifacts/*
           if-no-files-found: error
 
   release:
     name: Publish Release
-    needs: build
+    needs: [build-ipk, build-apk]
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download all packages
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-
       - name: Generate SHA256SUMS
-        run: |
-          cd dist
-          sha256sum *.ipk *.apk > SHA256SUMS
-          cat SHA256SUMS
-
+        run: cd dist && sha256sum *.ipk *.apk > SHA256SUMS && cat SHA256SUMS
       - name: Resolve tag
         id: tag
         run: |
@@ -102,9 +121,7 @@ jobs:
           else
             echo "value=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           fi
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.value }}
           name: ${{ steps.tag.outputs.value }}
