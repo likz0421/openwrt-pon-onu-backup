@@ -20,3 +20,7 @@ pon-onu-backup/src/target/
 # Local scratch
 *.log
 /tmp/
+
+# Python
+__pycache__/
+*.pyc
