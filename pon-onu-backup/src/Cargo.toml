@@ -4,7 +4,7 @@ version = "1.0.0"
 edition = "2021"
 license = "GPL-2.0-only"
 description = "Backup, restore and self-update tool for OpenWrt PON/ONU plugins"
-repository = "https://github.com/pbs05/openwrt-pon-userspace"
+repository = "https://github.com/likz0421/openwrt-pon-onu-backup"
 autobins = false
 
 [dependencies]

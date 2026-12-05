@@ -62,15 +62,20 @@ impl PackageManager {
         }
     }
 
-    /// Command and base arguments used to install a local package file.
+    /// Command (resolved via PATH) and arguments used to install a local file.
+    ///
+    /// Use the bare command name rather than hardcoding a path: apk lives at
+    /// `/usr/bin/apk` on some OpenWrt builds and `/sbin/apk` on others, and
+    /// opkg is likewise not always at `/sbin/opkg`. PATH resolution handles
+    /// both, matching how the install.sh script invokes them.
     fn install_args(self, path: &str) -> (&'static str, Vec<String>) {
         match self {
             PackageManager::Apk => (
-                "/usr/bin/apk",
+                "apk",
                 vec!["add".into(), "--allow-untrusted".into(), path.into()],
             ),
             PackageManager::Opkg => (
-                "/sbin/opkg",
+                "opkg",
                 vec!["install".into(), "--force-reinstall".into(), path.into()],
             ),
         }
@@ -641,13 +646,17 @@ mod tests {
         assert_eq!(PackageManager::detect(&apk), PackageManager::Apk);
         assert_eq!(PackageManager::Apk.extension(), "apk");
         let (prog, args) = PackageManager::Apk.install_args("/tmp/x.apk");
-        assert_eq!(prog, "/usr/bin/apk");
+        assert_eq!(prog, "apk");
         assert_eq!(args, ["add", "--allow-untrusted", "/tmp/x.apk"]);
+
+        // apk at the alternate /sbin location must still be detected.
+        let apk_sbin = MockPlatform::new().with_file("/sbin/apk", b"");
+        assert_eq!(PackageManager::detect(&apk_sbin), PackageManager::Apk);
 
         let opkg = MockPlatform::new().with_file("/sbin/opkg", b"");
         assert_eq!(PackageManager::detect(&opkg), PackageManager::Opkg);
         let (prog, args) = PackageManager::Opkg.install_args("/tmp/x.ipk");
-        assert_eq!(prog, "/sbin/opkg");
+        assert_eq!(prog, "opkg");
         assert_eq!(args, ["install", "--force-reinstall", "/tmp/x.ipk"]);
     }
 
@@ -745,14 +754,14 @@ mod tests {
             )
             .with_command(
                 &MockPlatform::command_key(
-                    "/sbin/opkg",
+                    "opkg",
                     &["install", "--force-reinstall", &format!("{}/pon-onu-backup_9.9.9.ipk", base)],
                 ),
                 b"ok", b"", true,
             )
             .with_command(
                 &MockPlatform::command_key(
-                    "/sbin/opkg",
+                    "opkg",
                     &["install", "--force-reinstall", &format!("{}/luci-app-pon-onu-backup_9.9.9.ipk", base)],
                 ),
                 b"ok", b"", true,

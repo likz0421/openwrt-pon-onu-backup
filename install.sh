@@ -90,8 +90,9 @@ done
 
 # 自动检测包管理器：OpenWrt 24.10+/SNAPSHOT 用 apk（.apk 包），旧版用 opkg（.ipk 包）。
 # 可通过 PKG_MANAGER=apk|opkg 环境变量强制指定。
-PKG_MANAGER=""
-if [ -n "${PKG_MANAGER:-}" ]; then
+# 保留调用方通过环境变量传入的值（不要先清空，否则强制指定永远失效）
+PKG_MANAGER="${PKG_MANAGER:-}"
+if [ -n "$PKG_MANAGER" ]; then
 	# 校验强制值
 	case "$PKG_MANAGER" in apk|opkg) ;; *) die "PKG_MANAGER 只能是 apk 或 opkg" ;; esac
 elif command -v apk >/dev/null 2>&1; then
