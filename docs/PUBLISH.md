@@ -32,7 +32,9 @@ git push -u origin main
 
 一键安装脚本和 LuCI 在线更新都从 **GitHub Releases** 下载 `.ipk`。
 
-1. 确认 `.github/workflows/release.yml` 里的 OpenWrt SDK 版本/架构匹配你的目标设备。
+1. 确认 `.github/workflows/release.yml` 里的 OpenWrt SDK 版本/架构匹配你的目标设备。SDK URL 来自 `https://downloads.openwrt.org/releases/<版本>/targets/<target>/<subtarget>/` 目录页里的 `openwrt-sdk-*.tar.zst` 文件名——gcc 版本和 `.tar.zst` 后缀必须与官方一致，写错会 404 导致构建失败。
+   - `arch` 字段必须等于目标机 `/etc/openwrt_release` 的 `DISTRIB_ARCH`，`install.sh` 用它匹配 Release 里的 ipk 资产名。
+   - 若 Actions 失败，到 Actions 页看具体步骤日志；最常见原因是 SDK URL 过期，或 feeds 里缺 `rust/host` 工具链。
 2. 打 tag 触发构建：
 
    ```sh
