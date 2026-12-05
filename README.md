@@ -90,7 +90,7 @@ sh uninstall.sh --purge      # 可选：连备份和配置一起删
 
 install.sh 要点：
 
-- 自动从 `/proc/cpuinfo` / `uname -m` / `/etc/openwrt_release` 识别架构，从 Release 选对应 ipk；
+- 优先读 `/etc/openwrt_release` 的 `DISTRIB_ARCH` 识别架构（最准确，避免把 `aarch64_generic` 误判成 `aarch64_cortex-a53`），读不到才回退 CPU 信息；从 Release 选对应包；
 - **国内访问**：先直连 GitHub，失败后依次切换 ghproxy / ghfast / gh-proxy 等镜像，全部失败给出手动下载指引；
 - 支持 `--repo` / `--tag` / `--arch` / `--mirror`（自定义镜像）/ `--no-mirror` / `--yes`；
 - **自动识别包管理器**：OpenWrt 24.10+/SNAPSHOT 用 apk（`.apk` 包），旧版用 opkg（`.ipk` 包），脚本按设备上实际存在的命令选择对应格式；也可 `PKG_MANAGER=apk|opkg` 强制指定。
@@ -203,7 +203,9 @@ pon-onu-backup update install
 
 ## 验证
 
-Rust 核心有 56 个单元测试，覆盖备份/恢复往返、失败回滚、完整性校验、UCI 解析（含带空格的值与匿名 section）、一键配置、状态采集、镜像拼接/回退与版本比较。
+Rust 核心有 57 个单元测试，覆盖备份/恢复往返、失败回滚、完整性校验、UCI 解析（含带空格的值与匿名 section）、一键配置、状态采集、镜像拼接/回退、包管理器检测与版本比较。
+
+**安装包真实验证**（不是只自查格式）：GitHub Actions 自动构建出 8 个包（2 架构 × ipk/apk × CLI/LuCI）。从 v1.0.6 Release 实际下载 x86_64 的两个 apk，用真实的 apk-tools（`apk add --allow-untrusted`）安装 —— 0 错误，二进制正常运行，CLI 与 LuCI 的 7 个文件全部就位；ipk 按 OpenWrt 官方产物结构逐字段解析核对一致。aarch64 包由 cross 交叉编译为静态二进制后打包，已验证构建流程。
 
 真实二进制的端到端验证（隔离根目录，跑的是与固件中相同的二进制）：
 
