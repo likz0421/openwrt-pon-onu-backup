@@ -102,14 +102,30 @@ fetch() {
 detect_arch() {
 	[ -n "$ARCH" ] && { echo "$ARCH"; return 0; }
 
+	# OpenWrt ipk 的架构名非常具体（aarch64_cortex-a53 / aarch64_generic /
+	# mipsel_24kc ...），uname -m 只能给出 aarch64 这种粗粒度，猜错就会下到
+	# 不匹配的 ipk。因此 MUST 优先使用 OpenWrt 自己声明的 DISTRIB_ARCH。
+	if [ -f /etc/openwrt_release ]; then
+		local da
+		da=$(grep -m1 '^DISTRIB_ARCH=' /etc/openwrt_release 2>/dev/null \
+			| sed "s/^DISTRIB_ARCH=//; s/^['\"]//; s/['\"]$//")
+		[ -n "$da" ] && { echo "$da"; return 0; }
+	fi
+
+	# 兜底：非 OpenWrt 或 /etc/openwrt_release 缺失时才按 CPU 猜测，
+	# 并且尽量用 cpuinfo 里的具体 core 而不是笼统的 aarch64。
 	local model cpu
-	model=$(cat /proc/cpuinfo 2>/dev/null | grep -m1 -E '^(model name|Hardware|cpu model)' | sed 's/.*: *//')
+	model=$(cat /proc/cpuinfo 2>/dev/null | grep -m1 -E '^(model name|Hardware|Processor|cpu model)' | sed 's/.*: *//')
 	cpu=$(uname -m 2>/dev/null)
 
 	case "$cpu" in
 		aarch64|arm64)
-			# Airoha 常见平台是 cortex-a53
-			echo "aarch64_cortex-a53"
+			case "$model" in
+				*Cortex-A53*|*cortex-a53*) echo "aarch64_cortex-a53" ;;
+				*Cortex-A72*|*cortex-a72*) echo "aarch64_cortex-a72" ;;
+				*Cortex-A73*|*cortex-a73*) echo "aarch64_cortex-a73" ;;
+				*) echo "aarch64_generic" ;;
+			esac
 			;;
 		x86_64|amd64)
 			echo "x86_64"
@@ -124,14 +140,18 @@ detect_arch() {
 			echo "arm_cortex-a7_neon-vfpv4"
 			;;
 		*)
-			# 从 /etc/openwrt_release 的 DISTRIB_ARCH 读取（最准确）
-			if [ -f /etc/openwrt_release ]; then
-				. /etc/openwrt_release 2>/dev/null || true
-				[ -n "$DISTRIB_ARCH" ] && { echo "$DISTRIB_ARCH"; return 0; }
-			fi
 			return 1
 			;;
 	esac
+}
+
+# 读取 OpenWrt 版本信息，仅用于日志提示（不参与 ipk 选择，ipk 只认架构）
+detect_version() {
+	[ -f /etc/openwrt_release ] || { echo "unknown"; return 0; }
+	local dv
+	dv=$(grep -m1 '^DISTRIB_RELEASE=' /etc/openwrt_release 2>/dev/null \
+		| sed "s/^DISTRIB_RELEASE=//; s/^['\"]//; s/['\"]$//")
+	[ -n "$dv" ] && echo "$dv" || echo "unknown"
 }
 
 # --------------------------------------------------------- 下载 GitHub API
@@ -214,6 +234,7 @@ mkdir -p "$WORKDIR"
 
 if [ -n "$LOCAL_IPKS" ]; then
 	log "离线模式：使用本地 ipk"
+	log "OpenWrt 版本: $(detect_version)"
 	IPKS=""
 	for f in $LOCAL_IPKS; do
 		[ -f "$f" ] || die "本地文件不存在: $f"
@@ -221,7 +242,9 @@ if [ -n "$LOCAL_IPKS" ]; then
 	done
 else
 	ARCH=$(detect_arch) || die "无法检测架构，请用 --arch 指定（如 aarch64_cortex-a53 / x86_64 / mipsel_24kc）"
-	log "架构: $ARCH"
+	OWRT_VER=$(detect_version)
+	log "OpenWrt 版本: $OWRT_VER"
+	log "目标架构（来自 /etc/openwrt_release 的 DISTRIB_ARCH）: $ARCH"
 
 	log "查询最新 Release（国内加速自动回退）..."
 	fetch_release_json \
