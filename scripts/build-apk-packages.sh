@@ -38,11 +38,14 @@ cp "$WS/pon-onu-backup/files/pon-onu-backup.config" /tmp/pcli/etc/config/pon-onu
 chmod -R a+rX /tmp/pcli
 
 # LuCI payload
-rm -rf /tmp/pluci && mkdir -p /tmp/pluci/usr/share/luci/menu.d /tmp/pluci/usr/share/rpcd/acl.d /tmp/pluci/luci-static/resources/view/pon-onu-backup
+# 关键：OpenWrt 官方 LuCI 包把 JS 放在 /www/luci-static/resources/view/...，
+# uhttpd 把 URL /luci-static/ 映射到 /www/luci-static/。放到根目录
+# /luci-static/ 会导致浏览器 404（main.js 加载失败）。
+rm -rf /tmp/pluci && mkdir -p /tmp/pluci/usr/share/luci/menu.d /tmp/pluci/usr/share/rpcd/acl.d /tmp/pluci/www/luci-static/resources/view/pon-onu-backup
 cp "$WS/luci-app-pon-onu-backup/root/usr/share/luci/menu.d/luci-app-pon-onu-backup.json" /tmp/pluci/usr/share/luci/menu.d/
 cp "$WS/luci-app-pon-onu-backup/root/usr/share/rpcd/acl.d/luci-app-pon-onu-backup.json" /tmp/pluci/usr/share/rpcd/acl.d/
-cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/main.js" /tmp/pluci/luci-static/resources/view/pon-onu-backup/
-cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css" /tmp/pluci/luci-static/resources/view/pon-onu-backup/
+cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/main.js" /tmp/pluci/www/luci-static/resources/view/pon-onu-backup/
+cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css" /tmp/pluci/www/luci-static/resources/view/pon-onu-backup/
 chmod -R a+rX /tmp/pluci
 
 mkdir -p "$OUT"

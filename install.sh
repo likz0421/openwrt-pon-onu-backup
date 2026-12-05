@@ -371,6 +371,16 @@ do_install() {
 
 	# 注意：这里安装的是已下载到本地的包，不需要 apk/opkg update。
 	# 更新远程源反而会因网络不通刷一堆 wget 错误，干扰安装。
+	#
+	# 升级场景：若已装旧版（其 LuCI 文件在错误路径 /luci-static/），先卸载
+	# 同名包再装新的，否则旧文件残留、新文件路径不生效，界面仍 404。
+	for name in "$PKG_LUCI" "$PKG_CLI"; do
+		if pkg_list_installed "$name"; then
+			info "检测到旧版 $name，先卸载以便干净升级..."
+			pkg_remove "$name" >/dev/null 2>&1 || warn "卸载旧版 $name 失败，继续安装"
+		fi
+	done
+
 	local p
 	for p in $PKGS; do
 		info "安装 $(basename "$p") ..."

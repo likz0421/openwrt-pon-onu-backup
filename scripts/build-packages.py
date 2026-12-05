@@ -85,8 +85,10 @@ def make_ipk(arch, version, release, binary, outdir):
     luci_ipk = build(luci_control, [
         ("./usr/share/luci/menu.d/luci-app-pon-onu-backup.json", MENU_JSON, 0o644),
         ("./usr/share/rpcd/acl.d/luci-app-pon-onu-backup.json", ACL_JSON, 0o644),
-        ("./luci-static/resources/view/pon-onu-backup/main.js", LUCI_JS, 0o644),
-        ("./luci-static/resources/view/pon-onu-backup/style.css", LUCI_CSS, 0o644),
+        # OpenWrt LuCI 静态资源在 /www/luci-static/（uhttpd 把 URL /luci-static/
+        # 映射到此处）。放根目录 /luci-static/ 会导致浏览器 404。
+        ("./www/luci-static/resources/view/pon-onu-backup/main.js", LUCI_JS, 0o644),
+        ("./www/luci-static/resources/view/pon-onu-backup/style.css", LUCI_CSS, 0o644),
     ])
 
     # 资产名带架构，便于 install.sh 用 DISTRIB_ARCH 匹配（包内 Architecture
