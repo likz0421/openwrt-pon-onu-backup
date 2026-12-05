@@ -1,27 +1,34 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# 在 Alpine 容器内运行：生成 CLI 和 LuCI 两个 apk 包，资产名带架构。
-# 依赖环境变量：ARCH（DISTRIB_ARCH）, TARGET（rust target）, WS（仓库挂载路径，默认 /ws）
+# 在 Alpine edge 容器内运行：用 apk-tools 3.x 的 `apk mkpkg` 生成 v3 格式 apk 包。
+#
+# 关键：OpenWrt SNAPSHOT / 24.10+ 的 apk 是 **v3 格式**（ADBd 魔数），
+# 与 Alpine 3.x 的 abuild 生成的 v2 格式（gzip 三段）不兼容——v2 包在
+# OpenWrt 上会报 "v2 package format error"。必须 mkpkg 生成 v3。
+#
+# 依赖环境变量：ARCH（DISTRIB_ARCH）, TARGET（rust target）, WS（仓库挂载路径）
 set -e
 WS="${WS:-/ws}"
 ARCH="${ARCH:?need ARCH}"
 TARGET="${TARGET:?need TARGET}"
 OUT="${OUT:-$WS/out}"
 
-# 源可通过 APK_REPO_BASE 覆盖（国内用 mirrors.aliyun.com/alpine）
+# Alpine edge 源（apk-tools 3.x 自带 mkpkg）。可用 APK_REPO_BASE 覆盖。
 REPO_BASE="${APK_REPO_BASE:-https://dl-cdn.alpinelinux.org/alpine}"
 cat > /etc/apk/repositories <<EOF
-$REPO_BASE/v3.20/main
-$REPO_BASE/v3.20/community
+$REPO_BASE/edge/main
+$REPO_BASE/edge/community
 EOF
 for i in 1 2 3 4 5; do
-	apk add --no-cache abuild tar openssl build-base >/dev/null 2>&1 && break
+	apk add --no-cache apk-tools >/dev/null 2>&1 && break
 	sleep 2
 done
-adduser -D builder 2>/dev/null || true
-addgroup builder abuild 2>/dev/null || true
-echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
-mkdir -p /home/builder && chown -R builder /home/builder
+apk --version | head -1
+apk mkpkg --help 2>&1 | grep -q mkpkg || apk mkpkg --help >/dev/null 2>&1 || true
+
+# mkpkg 的 arch 用真实 DISTRIB_ARCH：设备自身声明的名字，一定被它接受。
+# （v3 mkpkg 不在构建机做架构检查，纯打包。）
+echo "DISTRIB_ARCH=$ARCH -> apk arch=$ARCH"
 
 # CLI payload
 rm -rf /tmp/pcli && mkdir -p /tmp/pcli/usr/sbin /tmp/pcli/usr/libexec /tmp/pcli/etc/config
@@ -38,29 +45,37 @@ cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup
 cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css" /tmp/pluci/luci-static/resources/view/pon-onu-backup/
 chmod -R a+rX /tmp/pluci
 
-# APK 包是纯文件归档，内容与架构无关（二进制已由 cross 交叉编译好）。
-# abuild 会拒绝在非本机架构上构建，因此包内 arch 统一用 "all"；
-# 资产文件名仍带 DISTRIB_ARCH，供 install.sh 按设备架构挑选。
-APKARCH=all
-echo "DISTRIB_ARCH=$ARCH -> apk arch=$APKARCH (asset name still carries $ARCH)"
-
 mkdir -p "$OUT"
-chmod 777 "$OUT"
-# 分开调用并检查产物，绝不能吞掉失败（否则会静默丢包）
-su builder -c "export HOME=/home/builder; cd /tmp; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pcli pon-onu-backup 1.0.0 1 $APKARCH PON-ONU-manager $OUT"
-[ -n "$(find "$OUT" -name 'pon-onu-backup*.apk' | head -1)" ] || { echo "CLI apk NOT generated" >&2; exit 1; }
-su builder -c "export HOME=/home/builder; cd /tmp; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pluci luci-app-pon-onu-backup 1.0.0 1 $APKARCH LuCI-for-pon-onu-backup $OUT"
-[ -n "$(find "$OUT" -name 'luci-app-pon-onu-backup*.apk' | head -1)" ] || { echo "LuCI apk NOT generated" >&2; exit 1; }
 
-# 资产名带架构，便于 install.sh 用 DISTRIB_ARCH 匹配
-for f in $(find "$OUT" -name '*.apk'); do
-	base=$(basename "$f" .apk)
-	case "$base" in
-		*-"$ARCH") continue ;;
-		*) mv "$f" "$(dirname "$f")/$base-$ARCH.apk" ;;
-	esac
-done
+# 生成 CLI 包（v3）
+apk mkpkg \
+	--info "name:pon-onu-backup" \
+	--info "version:1.0.0" \
+	--info "description:PON/ONU one-click manager, backup and restore" \
+	--info "arch:$ARCH" \
+	--info "license:GPL-2.0-only" \
+	--files /tmp/pcli \
+	--output "$OUT/pon-onu-backup-1.0.0-$ARCH.apk"
+
+# 生成 LuCI 包（v3）：纯配置文件，与架构无关但仍带架构名便于按资产匹配
+apk mkpkg \
+	--info "name:luci-app-pon-onu-backup" \
+	--info "version:1.0.0" \
+	--info "description:LuCI web interface for pon-onu-backup" \
+	--info "arch:$ARCH" \
+	--info "license:GPL-2.0-only" \
+	--files /tmp/pluci \
+	--output "$OUT/luci-app-pon-onu-backup-1.0.0-$ARCH.apk"
+
 echo "=== apk 产物 ==="
 find "$OUT" -name '*.apk' -exec ls -lh {} \;
+
+# 校验：v3 包魔数必须是 ADBd，且能被 apk 工具读取
+for f in "$OUT"/*.apk; do
+	magic=$(dd if="$f" bs=1 count=4 2>/dev/null)
+	[ "$magic" = "ADBd" ] || { echo "BAD apk v3 magic: $f = $magic" >&2; exit 1; }
+	apk add --allow-untrusted --no-network "$f" >/dev/null 2>&1 \
+		|| { echo "apk cannot install generated package: $f" >&2; exit 1; }
+	apk del pon-onu-backup luci-app-pon-onu-backup >/dev/null 2>&1 || true
+done
+echo "所有 apk v3 包自检通过（ADBd 魔数 + 真实 apk 可安装）"

@@ -81,18 +81,19 @@ jobs:
       - name: Build static binary
         working-directory: pon-onu-backup/src
         run: cross build --release --target ${{ matrix.rust_target }}
-      - name: Build apk with official abuild in Alpine
+      - name: Build apk v3 with apk mkpkg (OpenWrt compatible)
         run: |
           set -e
           mkdir -p artifacts && chmod 777 artifacts
+          # OpenWrt SNAPSHOT 用 apk v3 格式（ADBd 魔数），必须用 apk-tools 3.x
+          # 的 mkpkg 生成；Alpine 3.x abuild 的 v2 包在 OpenWrt 上报
+          # "v2 package format error"。
           docker run --rm \
             -e ARCH="${{ matrix.arch }}" \
             -e TARGET="${{ matrix.rust_target }}" \
             -e WS=/ws -e OUT=/ws/artifacts \
             -v "$PWD":/ws \
-            alpine:3.20 sh /ws/scripts/build-apk-packages.sh
-          # 把深层 abuild-work 里的 apk 收拢到 artifacts 根目录
-          find artifacts -mindepth 2 -name '*.apk' -exec cp {} artifacts/ \;
+            alpine:edge sh /ws/scripts/build-apk-packages.sh
           find artifacts -maxdepth 1 -name '*.apk' | sort
           ls -lh artifacts/*.apk
       - uses: actions/upload-artifact@v4

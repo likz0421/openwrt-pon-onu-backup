@@ -369,8 +369,8 @@ do_install() {
 		return 0
 	fi
 
-	info "更新软件源..."
-	pkg_update || warn "$PKG_MANAGER 更新软件源失败，继续尝试安装"
+	# 注意：这里安装的是已下载到本地的包，不需要 apk/opkg update。
+	# 更新远程源反而会因网络不通刷一堆 wget 错误，干扰安装。
 	local p
 	for p in $PKGS; do
 		info "安装 $(basename "$p") ..."
