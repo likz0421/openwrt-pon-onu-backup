@@ -53,6 +53,12 @@ EOF
 
 mkdir -p "$OUTDIR"
 # 让 abuild 自己重算 checksum（避免格式/顺序问题）
-abuild checksum 2>&1 | tail -3 || true
+abuild checksum > /tmp/abuild-checksum.log 2>&1 || true
 cd "$WORK/$PKGNAME"
-abuild -r -P "$OUTDIR" 2>&1 | tail -8
+# abuild 常因"UNTRUSTED signature 建索引失败"返回非 0，但 apk 包其实已生成。
+# 因此不依赖退出码，直接检查产物文件是否存在（这才是真正要保证的）。
+abuild -r -P "$OUTDIR" > /tmp/abuild-${PKGNAME}.log 2>&1 || true
+tail -6 /tmp/abuild-${PKGNAME}.log
+APK=$(find "$OUTDIR" -name "${PKGNAME}-${PKGVER}-r${PKGREL}*.apk" | head -1)
+[ -n "$APK" ] || { echo "abuild produced no apk for $PKGNAME; log:" >&2; cat /tmp/abuild-${PKGNAME}.log >&2; exit 1; }
+echo "OK: $APK"

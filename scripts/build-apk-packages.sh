@@ -46,9 +46,13 @@ echo "DISTRIB_ARCH=$ARCH -> apk arch=$APKARCH (asset name still carries $ARCH)"
 
 mkdir -p "$OUT"
 chmod 777 "$OUT"
+# 分开调用并检查产物，绝不能吞掉失败（否则会静默丢包）
 su builder -c "export HOME=/home/builder; cd /tmp; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pcli pon-onu-backup 1.0.0 1 $APKARCH PON-ONU-manager $OUT; \
-  sh $WS/scripts/apk-build-in-container.sh /tmp/pluci luci-app-pon-onu-backup 1.0.0 1 $APKARCH LuCI-for-pon-onu-backup $OUT" || true
+  sh $WS/scripts/apk-build-in-container.sh /tmp/pcli pon-onu-backup 1.0.0 1 $APKARCH PON-ONU-manager $OUT"
+[ -n "$(find "$OUT" -name 'pon-onu-backup*.apk' | head -1)" ] || { echo "CLI apk NOT generated" >&2; exit 1; }
+su builder -c "export HOME=/home/builder; cd /tmp; \
+  sh $WS/scripts/apk-build-in-container.sh /tmp/pluci luci-app-pon-onu-backup 1.0.0 1 $APKARCH LuCI-for-pon-onu-backup $OUT"
+[ -n "$(find "$OUT" -name 'luci-app-pon-onu-backup*.apk' | head -1)" ] || { echo "LuCI apk NOT generated" >&2; exit 1; }
 
 # 资产名带架构，便于 install.sh 用 DISTRIB_ARCH 匹配
 for f in $(find "$OUT" -name '*.apk'); do
