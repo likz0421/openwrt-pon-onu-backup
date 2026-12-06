@@ -49,17 +49,21 @@ PURGE=0
 MODE=""
 LOCAL_PKGS=""
 
+# 镜像按实测速度排序：gh-proxy.com / ghfast.top 最快且完整；
+# ghproxy.net 明显慢（曾出现截断），放后面兜底。
+# 注意：这里是“域名前缀”，下载时直接拼完整 URL（$m$url），
+# 所以只写到 https://域名/ 即可，不要带 /https://github.com/，否则会双重拼接。
 GITHUB_MIRRORS="
-https://ghproxy.net/https://github.com/
-https://gh-proxy.com/https://github.com/
-https://ghfast.top/https://github.com/
-https://github.moeyy.xyz/https://github.com/
-https://ghproxy.cc/https://github.com/
+https://gh-proxy.com/
+https://ghfast.top/
+https://github.moeyy.xyz/
+https://ghproxy.net/
 "
+# API 镜像同样是“域名前缀”，拼完整 $api（https://api.github.com/...）。
 API_MIRRORS="
-https://ghproxy.net/https://api.github.com/
-https://ghfast.top/https://api.github.com/
-https://gh-proxy.com/https://api.github.com/
+https://gh-proxy.com/
+https://ghfast.top/
+https://ghproxy.net/
 "
 
 log()  { echo "[$1] $2"; }
@@ -203,7 +207,13 @@ detect_version() {
 # ---------------------------------------------------------------- 下载/解析
 fetch() {
 	[ -n "$2" ] || return 1
-	wget -q -T 20 -O "$2" "$1" 2>/dev/null
+	# -T 15：单个源最多等 15 秒就切换，避免某个镜像卡住时整体“假死”。
+	# SHOW_PROGRESS=1 时保留 wget 进度输出，让用户看到下载在动而不是卡死。
+	if [ "${SHOW_PROGRESS:-0}" = "1" ]; then
+		wget -T 15 -O "$2" "$1" 2>&1
+	else
+		wget -q -T 15 -O "$2" "$1" 2>/dev/null
+	fi
 }
 
 fetch_release_json() {
@@ -214,19 +224,23 @@ fetch_release_json() {
 	local m custom_api
 
 	rm -f "$out"
+	info "  源：GitHub API 直连 ..."
 	if fetch "$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
 	rm -f "$out"
 	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
+		# MIRROR 是域名前缀（https://xxx/），拼完整 api URL
+		custom_api="$MIRROR$api"
 		case "$MIRROR" in
-			*api.github.com*) custom_api="${MIRROR%/}$api" ;;
-			*) custom_api="$MIRROR$api" ;;
+			*api.github.com*) custom_api="${MIRROR%/}$api" ;;  # 兼容旧式带 /https://api.github.com 的写法
 		esac
+		info "  源：自定义 API 镜像 ..."
 		if fetch "$custom_api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
 		rm -f "$out"
 	fi
 	if [ "$NO_MIRROR" != "1" ]; then
 		for m in $API_MIRRORS; do
-			if fetch "${m%/}$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
+			info "  源：$(echo "$m" | sed 's#https://##; s#/$##') ..."
+			if fetch "$m$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
 			rm -f "$out"
 		done
 	fi
@@ -284,20 +298,29 @@ verify_download() {
 }
 
 download_asset() {
-	local url="$1" out="$2" esize="$3" edigest="$4" m
+	local url="$1" out="$2" esize="$3" edigest="$4" m src
+	SHOW_PROGRESS=1
+	# 依次尝试：直连 -> 自定义镜像 -> 内置镜像；每个源打印提示，避免“卡死”错觉。
+	src="GitHub 直连"
+	info "  源：$src ..."
 	rm -f "$out"
 	if fetch "$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 	rm -f "$out"
 	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
+		src="自定义镜像"
+		info "  源：$src ..."
 		if fetch "$MIRROR$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 		rm -f "$out"
 	fi
 	if [ "$NO_MIRROR" != "1" ]; then
 		for m in $GITHUB_MIRRORS; do
+			src=$(echo "$m" | sed 's#https://##; s#/$##')
+			info "  源：$src ..."
 			if fetch "$m$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 			rm -f "$out"
 		done
 	fi
+	SHOW_PROGRESS=0
 	return 1
 }
 
