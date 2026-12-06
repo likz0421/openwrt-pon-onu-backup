@@ -276,19 +276,23 @@ function statusRows(detail, status) {
 
 return view.extend({
 	load: function() {
+		// 只做本地命令：status / link status / list / config show 都是毫秒级。
+		// 关键：绝不在页面加载时执行 `update check`——它会联网访问 GitHub API
+		// 并逐个尝试镜像，慢网/离线设备上耗时数十秒，触发 LuCI 的
+		// "XHR request timed out" 弹窗，整页像坏了一样。改为点按钮才检查。
 		return Promise.all([
 			run([ 'status' ]),
-			run([ 'link', 'status' ]),
+			// link status 依赖设备上的 ponctl/pondctl；它们若卡住不应阻塞整页
+			optional([ 'link', 'status' ], { detail: null }),
 			run([ 'list' ]),
-			optional([ 'config', 'show' ], {}),
-			optional([ 'update', 'check' ], null)
+			optional([ 'config', 'show' ], {})
 		]).then(function(results) {
 			return {
 				status: results[0],
-				detail: results[1].detail,
+				detail: results[1] && results[1].detail,
 				list: results[2],
 				prov: results[3] || {},
-				update: results[4] && results[4].update
+				update: null
 			};
 		});
 	},
@@ -393,15 +397,9 @@ return view.extend({
 			/* 5. Online update */
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Online update')),
-				E('p', {}, '%s: %s / %s'.format(_('Version'),
-					update ? update.current : (status.version || '-'),
-					update ? update.latest : '-')),
-				update && update.notes
-					? E('pre', { 'class': 'pon-backup-notes' }, update.notes)
-					: E('p', {}, update ? _('No release notes published.')
-						: _('Could not check GitHub Releases. Check the network connection and try again.')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Domestic access: the updater tries fast mirrors first, then falls back to the direct GitHub connection. Set "mirror" in /etc/config/pon-onu-backup to use your own, or to "direct" to disable them.')),
+				E('div', { 'id': 'pon-update-info' }, self.renderUpdateInfo(update, status)),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Domestic access: the updater tries fast mirrors first, then falls back to the direct GitHub connection. Set "mirror" in /etc/config/pon-onu-backup to use your own, or to "direct" to disable them.')),
 				E('div', { 'class': 'cbi-page-actions' }, [
 					E('button', {
 						'class': 'cbi-button', 'id': 'pon-backup-check-update',
@@ -683,17 +681,52 @@ return view.extend({
 		});
 	},
 
+	/* Update panel; rendered empty at load, filled on demand by "Check for updates".
+	 * Keeping the network call out of load() avoids the LuCI XHR timeout. */
+	renderUpdateInfo: function(update, status) {
+		var cur = (update && update.current) || (status && status.version) || '-';
+		var nodes = [
+			E('p', {}, '%s: %s / %s'.format(_('Version'), cur,
+				(update && update.latest) || '-'))
+		];
+
+		if (!update) {
+			nodes.push(E('p', { 'class': 'cbi-section-descr' },
+				_('Version check is not run automatically. Click "Check for updates" to query GitHub Releases.')));
+		}
+		else if (update.notes) {
+			nodes.push(E('pre', { 'class': 'pon-backup-notes' }, update.notes));
+		}
+		else {
+			nodes.push(E('p', { 'class': 'cbi-section-descr' }, _('No release notes published.')));
+		}
+
+		if (update && update.available)
+			nodes.push(E('p', { 'class': 'pon-sev-ok' },
+				_('Update available: %s -> %s.').format(update.current, update.latest)));
+
+		return nodes;
+	},
+
 	handleCheckUpdate: function() {
+		var self = this;
+		var button = document.getElementById('pon-backup-check-update');
+		var container = document.getElementById('pon-update-info');
+
+		busy(button, true);
+		// 联网检查可能较慢：这里明确告知用户正在检查，且用 run() 的单次请求，
+		// 结果回填到面板而不是依赖整页 load。
 		return run([ 'update', 'check' ]).then(function(reply) {
 			var info = reply.update || {};
-
+			if (container)
+				dom.content(container, self.renderUpdateInfo(info, self.state && self.state.status));
 			if (info.available)
 				notify(_('Update available: %s -> %s.').format(info.current, info.latest), 'info');
 			else
 				notify(_('Already up to date (%s).').format(info.current), 'info');
 		}).catch(function(e) {
 			notify(_('Update check failed: %s').format(e.message), 'danger');
-		});
+		}).finally(function() { busy(button, false); });
 	},
 
 	handleInstallUpdate: function() {

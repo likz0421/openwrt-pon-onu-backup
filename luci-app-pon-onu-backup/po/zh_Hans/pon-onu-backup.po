@@ -83,8 +83,8 @@ msgstr "配置失败：%s"
 msgid "Configure internet access, watch the live link, back up and restore the whole setup, and update the tool online."
 msgstr "配置上网、查看实时链路、备份恢复全部配置并在线更新工具。"
 
-msgid "Could not check GitHub Releases. Check the network connection and try again."
-msgstr "无法检查 GitHub Releases，请检查网络连接后重试。"
+msgid "Version check is not run automatically. Click \"Check for updates\" to query GitHub Releases."
+msgstr "不会自动检查版本。点击\"检查更新\"按钮才会查询 GitHub Releases。"
 
 msgid "Create backup"
 msgstr "创建备份"
