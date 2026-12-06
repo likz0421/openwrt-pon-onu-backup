@@ -143,6 +143,33 @@ function isOn(value) {
 	return value === true || value === 'true' || value === 1 || value === '1' || value === 'up' || value === 'ok';
 }
 
+/*
+ * pondctl authentication_meaning values (from airoha-pon-daemons, CTC LOID
+ * Authentication ME). Map each to a translated label and a severity so the
+ * row reads in Chinese and is not falsely shown as a warning in the neutral
+ * "not reported" / SN-auth case.
+ */
+function authInfo(value) {
+	// CTC LOID auth也是数值码（0..4），上游 QM 里两种形态都可能出现
+	if (value === 0 || value === '0') value = 'not-authenticated';
+	else if (value === 1 || value === '1') value = 'accepted';
+	else if (value === 2 || value === '2') value = 'loid-not-found';
+	else if (value === 3 || value === '3') value = 'password-mismatch';
+	else if (value === 4 || value === '4') value = 'loid-conflict';
+	switch (value) {
+	case 'accepted':            return { text: _('Accepted'), severity: 'ok' };
+	case 'not-authenticated':   return { text: _('Not authenticated'), severity: 'error' };
+	case 'loid-not-found':      return { text: _('LOID does not exist'), severity: 'error' };
+	case 'password-mismatch':   return { text: _('LOID exists but password is incorrect'), severity: 'error' };
+	case 'loid-conflict':       return { text: _('LOID is already used by another ONU'), severity: 'error' };
+	case 'reserved-status':     return { text: _('Reserved authentication status'), severity: 'warn' };
+	case 'not-reported':        return { text: _('Not reported'), severity: null };
+	case 'not-requested':       return { text: _('OLT did not request authentication'), severity: null };
+	case 'pending':             return { text: _('Pending'), severity: null };
+	default:                    return { text: value || _('unknown'), severity: null };
+	}
+}
+
 /* ------------------------------------------------------- status rendering */
 
 function modeText(mode) {
@@ -233,7 +260,8 @@ function statusRows(detail, status) {
 	}
 	else {
 		var auth = pondctl.authentication_meaning || pondctl.authentication_status;
-		rows.push(row(_('Authentication'), auth, isOn(auth) ? 'ok' : 'warn'));
+		var authShown = authInfo(auth);
+		rows.push(row(_('Authentication'), authShown.text, authShown.severity));
 		rows.push(row(_('LOID configured'), isOn(pondctl.loid_configured) ? _('yes') : _('no'),
 			isOn(pondctl.loid_configured) ? 'ok' : 'warn'));
 	}

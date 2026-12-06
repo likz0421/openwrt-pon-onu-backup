@@ -23,6 +23,33 @@ msgstr "应用配置并重启 PON"
 msgid "Authentication"
 msgstr "认证状态"
 
+msgid "Accepted"
+msgstr "认证通过"
+
+msgid "Not authenticated"
+msgstr "未认证"
+
+msgid "LOID does not exist"
+msgstr "LOID 不存在"
+
+msgid "LOID exists but password is incorrect"
+msgstr "LOID 存在但密码错误"
+
+msgid "LOID is already used by another ONU"
+msgstr "LOID 已被其它 ONU 占用"
+
+msgid "Reserved authentication status"
+msgstr "保留的认证状态"
+
+msgid "Not reported"
+msgstr "未上报"
+
+msgid "OLT did not request authentication"
+msgstr "OLT 未发起认证请求"
+
+msgid "Pending"
+msgstr "等待中"
+
 msgid "Backup %s deleted."
 msgstr "备份 %s 已删除。"
 
