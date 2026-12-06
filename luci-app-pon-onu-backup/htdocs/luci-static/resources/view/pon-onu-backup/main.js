@@ -173,11 +173,15 @@ function statusRows(detail, status) {
 	var line = ponctl.line || {};
 	var frontend = ponctl.frontend || {};
 	var datapath = ponctl.datapath || {};
+	var NOT = _('not detected');
 
 	function row(label, value, severity) {
+		var text = value;
+		if (text === undefined || text === null || text === '')
+			text = NOT;
 		return E('tr', {}, [
 			E('td', { 'class': 'left' }, label),
-			E('td', { 'class': severity ? ('pon-sev-' + severity) : '' }, String(value == null ? '-' : value))
+			E('td', { 'class': severity ? ('pon-sev-' + severity) : '' }, String(text))
 		]);
 	}
 
@@ -201,34 +205,30 @@ function statusRows(detail, status) {
 		rows.push(row(_('Line mode'), modeText(active || configured)));
 		if (line.mode_pending === true)
 			rows.push(row(_('Mode change pending'), _('yes'), 'warn'));
-		if (line.optical_signal !== undefined)
-			rows.push(row(_('Optical signal'), isOn(line.optical_signal) ? _('yes') : _('no'),
-				isOn(line.optical_signal) ? 'ok' : 'error'));
+		rows.push(row(_('Optical signal'), isOn(line.optical_signal) ? _('yes') : _('no'),
+			isOn(line.optical_signal) ? 'ok' : 'error'));
 	}
 
 	if (frontend.error)
 		rows.push(row(_('Optical module'), frontend.error, 'warn'));
-	if (frontend.rx_power_dbm !== undefined)
-		rows.push(row(_('RX power'), fixed(frontend.rx_power_dbm, ' dBm', 2)));
-	if (frontend.tx_power_dbm !== undefined)
-		rows.push(row(_('TX power'), fixed(frontend.tx_power_dbm, ' dBm', 2)));
-	if (frontend.temperature_celsius !== undefined)
-		rows.push(row(_('Temperature'), fixed(frontend.temperature_celsius, ' °C', 1)));
+	else
+		rows.push(row(_('Optical module'), frontend.vendor || frontend.name || _('detected')));
+	rows.push(row(_('RX power'), fixed(frontend.rx_power_dbm, ' dBm', 2)));
+	rows.push(row(_('TX power'), fixed(frontend.tx_power_dbm, ' dBm', 2)));
+	rows.push(row(_('Temperature'), fixed(frontend.temperature_celsius, ' °C', 1)));
 
-	if (datapath.data_path_configured !== undefined)
-		rows.push(row(_('Data path'), isOn(datapath.data_path_configured) ? _('up') : _('down'),
-			isOn(datapath.data_path_configured) ? 'ok' : 'error'));
+	rows.push(row(_('Data path'), isOn(datapath.data_path_configured) ? _('up') : _('down'),
+		isOn(datapath.data_path_configured) ? 'ok' : 'error'));
 
 	if (pondctl.error) {
 		rows.push(row(_('Authentication'), pondctl.error, 'warn'));
+		rows.push(row(_('LOID configured'), NOT, 'warn'));
 	}
 	else {
 		var auth = pondctl.authentication_meaning || pondctl.authentication_status;
-		if (auth !== undefined)
-			rows.push(row(_('Authentication'), auth, isOn(auth) ? 'ok' : 'warn'));
-		if (pondctl.loid_configured !== undefined)
-			rows.push(row(_('LOID configured'), isOn(pondctl.loid_configured) ? _('yes') : _('no'),
-				isOn(pondctl.loid_configured) ? 'ok' : 'warn'));
+		rows.push(row(_('Authentication'), auth, isOn(auth) ? 'ok' : 'warn'));
+		rows.push(row(_('LOID configured'), isOn(pondctl.loid_configured) ? _('yes') : _('no'),
+			isOn(pondctl.loid_configured) ? 'ok' : 'warn'));
 	}
 
 	var idTargets = (status.identity_targets || []).map(function(t) { return t.id; });
@@ -245,13 +245,15 @@ return view.extend({
 			run([ 'status' ]),
 			run([ 'link', 'status' ]),
 			run([ 'list' ]),
+			optional([ 'config', 'show' ], {}),
 			optional([ 'update', 'check' ], null)
 		]).then(function(results) {
 			return {
 				status: results[0],
 				detail: results[1].detail,
 				list: results[2],
-				update: results[3] && results[3].update
+				prov: results[3] || {},
+				update: results[4] && results[4].update
 			};
 		});
 	},
@@ -286,8 +288,8 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('One-click internet setup')),
 				E('p', { 'class': 'cbi-section-descr' },
-					_('Enter the values from your ISP. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, configures the PPPoE WAN, then restarts the PON link. Original files are saved under /tmp before any change.')),
-				this.renderProvisionForm()
+					_('Fill in the values your ISP gave you. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, sets the PPPoE WAN, then restarts the PON link. Current values are prefilled when detected. Original files are saved under /tmp before any change.')),
+				this.renderProvisionForm(state.prov || {})
 			]),
 
 			/* 3. Link control & diagnostics */
@@ -363,8 +365,8 @@ return view.extend({
 					? E('pre', { 'class': 'pon-backup-notes' }, update.notes)
 					: E('p', {}, update ? _('No release notes published.')
 						: _('Could not check GitHub Releases. Check the network connection and try again.')),
-				E('p', { 'class': 'cbi-section-descr' },
-					_('Domestic access: the updater tries the direct GitHub connection first, then falls back to several accelerators. Set "mirror" in /etc/config/pon-onu-backup to use your own, or to "direct" to disable them.')),
+			E('p', { 'class': 'cbi-section-descr' },
+				_('Domestic access: the updater tries fast mirrors first, then falls back to the direct GitHub connection. Set "mirror" in /etc/config/pon-onu-backup to use your own, or to "direct" to disable them.')),
 				E('div', { 'class': 'cbi-page-actions' }, [
 					E('button', {
 						'class': 'cbi-button', 'id': 'pon-backup-check-update',
@@ -380,25 +382,30 @@ return view.extend({
 	},
 
 	/* ------------------------------ provisioning form ------------------- */
-	renderProvisionForm: function() {
-		function field(label, id, type, value, placeholder) {
+	renderProvisionForm: function(current) {
+		var cur = current || {};
+		function field(label, id, type, value, placeholder, hint) {
 			return E('div', { 'class': 'pon-backup-row' }, [
 				E('label', { 'for': id }, label),
 				E('input', {
 					'type': type || 'text', 'id': id, 'class': 'cbi-input-text',
 					'value': value || '', 'placeholder': placeholder || ''
-				})
+				}),
+				hint ? E('span', { 'class': 'cbi-section-descr pon-field-hint' }, hint) : null
 			]);
 		}
 
 		var rows = [
-			field(_('Serial number (SN)'), 'prov-sn', 'text', '', 'ABCD12345678 or VEND12345678'),
-			field(_('LOID'), 'prov-loid', 'text', '', ''),
-			field(_('LOID password (optional)'), 'prov-loid-pass', 'password', '', ''),
-			field(_('Device ID (equipment ID)'), 'prov-equip', 'text', '', ''),
-			field(_('Device model (optional)'), 'prov-model', 'text', '', ''),
-			field(_('Hardware version'), 'prov-hw', 'text', '', 'V1.0'),
-			field(_('Software version'), 'prov-sw', 'text', '', 'V2.0'),
+			field(_('Serial number (SN)'), 'prov-sn', 'text', cur.serial_number, 'ABCD12345678 or VEND12345678',
+				_('The PON serial number registered with your ISP. Usually 12 characters.')),
+			field(_('LOID'), 'prov-loid', 'text', cur.loid, '',
+				_('Logical ONU ID given by the ISP for authentication.')),
+			field(_('LOID password (optional)'), 'prov-loid-pass', 'password', cur.loid_password, '', ''),
+			field(_('Device ID (equipment ID)'), 'prov-equip', 'text', cur.equipment_id, '',
+				_('Equipment identifier reported to the OLT. Leave empty if unsure.')),
+			field(_('Device model (optional)'), 'prov-model', 'text', cur.model, '', ''),
+			field(_('Hardware version'), 'prov-hw', 'text', cur.hardware_version, 'V1.0', ''),
+			field(_('Software version'), 'prov-sw', 'text', cur.software_version, 'V2.0', ''),
 			E('div', { 'class': 'pon-backup-row' }, [
 				E('label', { 'for': 'prov-mode' }, _('PON mode')),
 				E('select', { 'id': 'prov-mode', 'class': 'cbi-input-select' }, [
@@ -409,11 +416,13 @@ return view.extend({
 					E('option', { 'value': 'epon-10g-10g' }, '10G-EPON 10G/10G')
 				])
 			]),
-			field(_('PON uplink device'), 'prov-uplink', 'text', 'pon0', 'pon0'),
-			field(_('Internet VLAN ID (1-4094)'), 'prov-vlan', 'number', '', '100'),
-			field(_('PPPoE username'), 'prov-user', 'text', '', ''),
-			field(_('PPPoE password'), 'prov-pass', 'password', '', ''),
-			field(_('PPPoE MTU'), 'prov-mtu', 'number', '1492', '1492'),
+			field(_('PON uplink device'), 'prov-uplink', 'text', cur.uplink || 'pon0', 'pon0',
+				_('The PON network interface name, usually pon0.')),
+			field(_('Internet VLAN ID (1-4094)'), 'prov-vlan', 'number', cur.vlan_id || '', '100',
+				_('VLAN ID supplied by your ISP for internet access.')),
+			field(_('PPPoE username'), 'prov-user', 'text', cur.pppoe_username, '', ''),
+			field(_('PPPoE password'), 'prov-pass', 'password', cur.pppoe_password, '', ''),
+			field(_('PPPoE MTU'), 'prov-mtu', 'number', cur.mtu || 1492, '1492', ''),
 			E('div', { 'class': 'cbi-page-actions' },
 				E('button', {
 					'class': 'cbi-button cbi-button-action', 'id': 'provision-apply',

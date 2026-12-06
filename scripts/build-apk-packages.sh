@@ -20,7 +20,7 @@ $REPO_BASE/edge/main
 $REPO_BASE/edge/community
 EOF
 for i in 1 2 3 4 5; do
-	apk add --no-cache apk-tools >/dev/null 2>&1 && break
+	apk add --no-cache apk-tools python3 >/dev/null 2>&1 && break
 	sleep 2
 done
 apk --version | head -1
@@ -41,11 +41,24 @@ chmod -R a+rX /tmp/pcli
 # 关键：OpenWrt 官方 LuCI 包把 JS 放在 /www/luci-static/resources/view/...，
 # uhttpd 把 URL /luci-static/ 映射到 /www/luci-static/。放到根目录
 # /luci-static/ 会导致浏览器 404（main.js 加载失败）。
-rm -rf /tmp/pluci && mkdir -p /tmp/pluci/usr/share/luci/menu.d /tmp/pluci/usr/share/rpcd/acl.d /tmp/pluci/www/luci-static/resources/view/pon-onu-backup
+rm -rf /tmp/pluci && mkdir -p /tmp/pluci/usr/share/luci/menu.d /tmp/pluci/usr/share/rpcd/acl.d /tmp/pluci/www/luci-static/resources/view/pon-onu-backup /tmp/pluci/usr/lib/lua/luci/i18n
 cp "$WS/luci-app-pon-onu-backup/root/usr/share/luci/menu.d/luci-app-pon-onu-backup.json" /tmp/pluci/usr/share/luci/menu.d/
 cp "$WS/luci-app-pon-onu-backup/root/usr/share/rpcd/acl.d/luci-app-pon-onu-backup.json" /tmp/pluci/usr/share/rpcd/acl.d/
 cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/main.js" /tmp/pluci/www/luci-static/resources/view/pon-onu-backup/
 cp "$WS/luci-app-pon-onu-backup/htdocs/luci-static/resources/view/pon-onu-backup/style.css" /tmp/pluci/www/luci-static/resources/view/pon-onu-backup/
+
+# 中文翻译：.po 必须编译成 .lmo 装进 LuCI 的 i18n 目录，否则界面回退英文。
+# LuCI 不同版本认 zh-cn / zh_Hans / zh_cn，三种命名都装同一份。
+PO="$WS/luci-app-pon-onu-backup/po/zh_Hans/pon-onu-backup.po"
+if [ -f "$PO" ] && command -v python3 >/dev/null 2>&1; then
+	python3 "$WS/scripts/po2lmo.py" "$PO" /tmp/pon-onu-backup.lmo
+	for lang in zh-cn zh_Hans zh_cn; do
+		cp /tmp/pon-onu-backup.lmo "/tmp/pluci/usr/lib/lua/luci/i18n/luci-app-pon-onu-backup.$lang.lmo"
+	done
+	echo "翻译 .lmo 已生成"
+else
+	echo "WARNING: 跳过翻译 .lmo（缺 python3 或 $PO）" >&2
+fi
 chmod -R a+rX /tmp/pluci
 
 mkdir -p "$OUT"

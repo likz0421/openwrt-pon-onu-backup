@@ -84,6 +84,7 @@ fn usage() -> ExitCode {
          pon-onu-backup list\n  \
          pon-onu-backup delete <NAME.tar.gz>\n  \
          pon-onu-backup provision --config '<json>' [--no-restart]\n  \
+         pon-onu-backup config show\n  \
          pon-onu-backup link status | restart\n  \
          pon-onu-backup diagnose\n  \
          pon-onu-backup update check [--repo owner/repo]\n  \
@@ -120,6 +121,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "list" => cmd_list(&platform, &options),
         "delete" => cmd_delete(&platform, &positional),
         "provision" => cmd_provision(&platform, &options),
+        "config" => cmd_config(&platform, &positional),
         "link" => cmd_link(&platform, &positional),
         "diagnose" => cmd_diagnose(&platform),
         "update" => cmd_update(&platform, &positional, &options),
@@ -275,6 +277,22 @@ fn cmd_link<P: Platform>(platform: &P, positional: &[String]) -> Result<ExitCode
 fn cmd_diagnose<P: Platform>(platform: &P) -> Result<ExitCode> {
     let result = pon_status::collect_diagnostics(platform)?;
     Ok(ok(result))
+}
+
+fn cmd_config<P: Platform>(platform: &P, positional: &[String]) -> Result<ExitCode> {
+    let action = positional.first().map(String::as_str).unwrap_or("show");
+    match action {
+        "show" => {
+            let cfg = provision::current_config(platform)?;
+            Ok(ok(serde_json::to_value(&cfg).map_err(|e| {
+                pon_onu_backup::Error::Platform(format!("serialize config: {}", e))
+            })?))
+        }
+        other => Err(pon_onu_backup::Error::InvalidArgument(format!(
+            "unknown config action '{}'; expected show",
+            other
+        ))),
+    }
 }
 
 fn cmd_provision<P: Platform>(

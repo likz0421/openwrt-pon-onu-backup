@@ -77,6 +77,9 @@ msgstr "删除备份 %s？此操作无法撤销。"
 msgid "Delete failed: %s"
 msgstr "删除失败：%s"
 
+msgid "detected"
+msgstr "已检测到"
+
 msgid "Device ID (equipment ID)"
 msgstr "设备 ID（设备标识）"
 
@@ -89,8 +92,8 @@ msgstr "诊断包已下载。"
 msgid "Diagnostics failed: %s"
 msgstr "诊断失败：%s"
 
-msgid "Domestic access: the updater tries the direct GitHub connection first, then falls back to several accelerators. Set \"mirror\" in /etc/config/pon-onu-backup to use your own, or to \"direct\" to disable them."
-msgstr "国内访问：更新器先尝试直连 GitHub，失败后依次切换加速镜像。可在 /etc/config/pon-onu-backup 的 mirror 项配置自己的镜像，设为 direct 可关闭镜像。"
+msgid "Domestic access: the updater tries fast mirrors first, then falls back to the direct GitHub connection. Set \"mirror\" in /etc/config/pon-onu-backup to use your own, or to \"direct\" to disable them."
+msgstr "国内访问：更新器优先走加速镜像，失败后才直连 GitHub。可在 /etc/config/pon-onu-backup 的 mirror 项配置自己的镜像，设为 direct 可关闭镜像。"
 
 msgid "Download"
 msgstr "下载"
@@ -101,14 +104,17 @@ msgstr "下载并安装最新版本？之后需要刷新 LuCI 页面。"
 msgid "Download failed: %s"
 msgstr "下载失败：%s"
 
-msgid "Enter the values from your ISP. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, configures the PPPoE WAN, then restarts the PON link. Original files are saved under /tmp before any change."
-msgstr "填写运营商提供的参数。工具会写入 PON 身份（SN、LOID、设备 ID、版本），在 PON 上联口创建 VLAN 802.1Q 设备，配置 PPPoE WAN，然后重启 PON 链路。修改前原始文件保存在 /tmp。"
+msgid "Equipment identifier reported to the OLT. Leave empty if unsure."
+msgstr "上报给 OLT 的设备标识。不确定可留空。"
 
 msgid "Family"
 msgstr "插件系列"
 
 msgid "File"
 msgstr "文件"
+
+msgid "Fill in the values your ISP gave you. The tool writes the PON identity (SN, LOID, device ID, versions), creates a VLAN 802.1Q device on the PON uplink, sets the PPPoE WAN, then restarts the PON link. Current values are prefilled when detected. Original files are saved under /tmp before any change."
+msgstr "填写运营商提供的参数。工具会写入 PON 身份（SN、LOID、设备 ID、版本），在 PON 上联口创建 VLAN 802.1Q 设备，配置 PPPoE WAN，然后重启 PON 链路。已检测到的现有配置会自动填入。修改前原始文件保存在 /tmp。"
 
 msgid "File uploaded to %s. Click \"Restore uploaded file\" to apply it."
 msgstr "文件已上传到 %s。点击\"恢复上传文件\"应用。"
@@ -140,6 +146,9 @@ msgstr "LOID 已配置"
 msgid "LOID password (optional)"
 msgstr "LOID 密码（可选）"
 
+msgid "Logical ONU ID given by the ISP for authentication."
+msgstr "运营商分配的逻辑 ONU ID，用于认证。"
+
 msgid "Line"
 msgstr "线路"
 
@@ -166,6 +175,9 @@ msgstr "未找到备份。"
 
 msgid "No release notes published."
 msgstr "未发布版本说明。"
+
+msgid "not detected"
+msgstr "未获取到"
 
 msgid "ONU plugins (naoki66)"
 msgstr "ONU 插件（naoki66）"
@@ -284,6 +296,12 @@ msgstr "温度"
 msgid "The backup tool returned an unreadable response."
 msgstr "备份工具返回了无法解析的响应。"
 
+msgid "The PON network interface name, usually pon0."
+msgstr "PON 网络接口名，一般是 pon0。"
+
+msgid "The PON serial number registered with your ISP. Usually 12 characters."
+msgstr "在运营商注册的 PON 序列号，一般 12 位字符。"
+
 msgid "This writes the PON identity and PPPoE WAN configuration, then restarts the PON link. Continue?"
 msgstr "这将写入 PON 身份和 PPPoE WAN 配置，然后重启 PON 链路。是否继续？"
 
@@ -310,6 +328,9 @@ msgstr "上传失败：%s"
 
 msgid "Version"
 msgstr "版本"
+
+msgid "VLAN ID supplied by your ISP for internet access."
+msgstr "运营商提供的上网 VLAN ID。"
 
 msgid "auto-generated"
 msgstr "自动生成"

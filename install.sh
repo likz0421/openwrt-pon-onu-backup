@@ -205,14 +205,23 @@ detect_version() {
 }
 
 # ---------------------------------------------------------------- 下载/解析
+# 启动时探测 wget 能力：GNU wget 支持 --no-hsts / -t（限制重试）；
+# OpenWrt 常见的 uclient-fetch 不支持这两个参数，保持兼容不传。
+WGET_EXTRA=""
+if wget --help 2>&1 | grep -q -- '--no-hsts'; then
+	# --no-hsts：去掉 HSTS 警告噪音；-t 2：连不上就失败换源，别默认重试 20 次卡死
+	WGET_EXTRA="--no-hsts -t 2"
+fi
+
 fetch() {
 	[ -n "$2" ] || return 1
-	# -T 15：单个源最多等 15 秒就切换，避免某个镜像卡住时整体“假死”。
+	# -T 12：单个源最多等 12 秒就切换，避免某个源卡住时整体“假死”。
 	# SHOW_PROGRESS=1 时保留 wget 进度输出，让用户看到下载在动而不是卡死。
+	# shellcheck disable=SC2086
 	if [ "${SHOW_PROGRESS:-0}" = "1" ]; then
-		wget -T 15 -O "$2" "$1" 2>&1
+		wget $WGET_EXTRA -T 12 -O "$2" "$1" 2>&1
 	else
-		wget -q -T 15 -O "$2" "$1" 2>/dev/null
+		wget $WGET_EXTRA -q -T 12 -O "$2" "$1" 2>/dev/null
 	fi
 }
 
@@ -224,26 +233,27 @@ fetch_release_json() {
 	local m custom_api
 
 	rm -f "$out"
-	info "  源：GitHub API 直连 ..."
-	if fetch "$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
-	rm -f "$out"
-	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
-		# MIRROR 是域名前缀（https://xxx/），拼完整 api URL
-		custom_api="$MIRROR$api"
-		case "$MIRROR" in
-			*api.github.com*) custom_api="${MIRROR%/}$api" ;;  # 兼容旧式带 /https://api.github.com 的写法
-		esac
-		info "  源：自定义 API 镜像 ..."
-		if fetch "$custom_api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
-		rm -f "$out"
-	fi
+	# 国内网络下直连常超时：镜像优先，API 直连垫底兜底
 	if [ "$NO_MIRROR" != "1" ]; then
+		if [ -n "$MIRROR" ]; then
+			# MIRROR 是域名前缀（https://xxx/），拼完整 api URL
+			custom_api="$MIRROR$api"
+			case "$MIRROR" in
+				*api.github.com*) custom_api="${MIRROR%/}$api" ;;  # 兼容旧式带 /https://api.github.com 的写法
+			esac
+			info "  源：自定义 API 镜像 ..."
+			if fetch "$custom_api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
+			rm -f "$out"
+		fi
 		for m in $API_MIRRORS; do
 			info "  源：$(echo "$m" | sed 's#https://##; s#/$##') ..."
 			if fetch "$m$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
 			rm -f "$out"
 		done
 	fi
+	info "  源：GitHub API 直连 ..."
+	if fetch "$api" "$out" && [ -s "$out" ] && grep -q '"tag_name"' "$out"; then return 0; fi
+	rm -f "$out"
 	return 1
 }
 
@@ -300,26 +310,29 @@ verify_download() {
 download_asset() {
 	local url="$1" out="$2" esize="$3" edigest="$4" m src
 	SHOW_PROGRESS=1
-	# 依次尝试：直连 -> 自定义镜像 -> 内置镜像；每个源打印提示，避免“卡死”错觉。
+	# 国内网络下 GitHub 直连常超时：镜像优先，直连垫底兜底。
+	# 每个源打印提示；单源 12 秒 + 最多 2 次尝试，失败快速换下一个。
+	if [ "$NO_MIRROR" != "1" ]; then
+		if [ -n "$MIRROR" ]; then
+			src="自定义镜像"
+			info "  源：$src ..."
+			rm -f "$out"
+			if fetch "$MIRROR$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
+			rm -f "$out"
+		fi
+		for m in $GITHUB_MIRRORS; do
+			src=$(echo "$m" | sed 's#https://##; s#/$##')
+			info "  源：$src ..."
+			rm -f "$out"
+			if fetch "$m$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
+			rm -f "$out"
+		done
+	fi
 	src="GitHub 直连"
 	info "  源：$src ..."
 	rm -f "$out"
 	if fetch "$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
 	rm -f "$out"
-	if [ -n "$MIRROR" ] && [ "$NO_MIRROR" != "1" ]; then
-		src="自定义镜像"
-		info "  源：$src ..."
-		if fetch "$MIRROR$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
-		rm -f "$out"
-	fi
-	if [ "$NO_MIRROR" != "1" ]; then
-		for m in $GITHUB_MIRRORS; do
-			src=$(echo "$m" | sed 's#https://##; s#/$##')
-			info "  源：$src ..."
-			if fetch "$m$url" "$out" && verify_download "$out" "$esize" "$edigest"; then return 0; fi
-			rm -f "$out"
-		done
-	fi
 	SHOW_PROGRESS=0
 	return 1
 }

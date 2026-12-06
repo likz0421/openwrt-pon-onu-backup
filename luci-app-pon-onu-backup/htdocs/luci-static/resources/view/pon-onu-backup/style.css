@@ -2,10 +2,11 @@
 
 .pon-backup .cbi-section { margin-bottom: 1.5em; }
 .pon-backup h3 { margin: 0 0 0.5em; font-size: 1.15em; }
-.pon-backup-row { display: flex; align-items: center; gap: 0.75em; margin: 0.35em 0; }
+.pon-backup-row { display: flex; align-items: center; gap: 0.75em; margin: 0.35em 0; flex-wrap: wrap; }
 .pon-backup-row label { min-width: 14em; font-weight: 600; }
 .pon-backup-row input,
 .pon-backup-row select { flex: 1 1 auto; max-width: 28em; }
+.pon-field-hint { flex-basis: 100%; margin-left: 14.75em; opacity: 0.85; font-size: 0.92em; }
 .pon-backup-provision { padding-top: 0.5em; }
 .pon-backup-notes {
 	white-space: pre-wrap;

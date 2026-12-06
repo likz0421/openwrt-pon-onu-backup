@@ -25,7 +25,7 @@ pub const SERVICE_DEVICE: &str = "ct-wanup";
 pub const PON_RESTART_HELPER: &str = "/usr/libexec/airoha-pon-debug";
 pub const PROVISION_BACKUP_DIR: &str = "/tmp/pon-onu-backup/provision";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProvisionConfig {
     pub serial_number: String,
@@ -72,6 +72,88 @@ pub struct ProvisionReport {
     pub pon_restarted: bool,
     pub wan_restarted: bool,
     pub rollback_dir: String,
+}
+
+/// Read back the identity and WAN settings currently written in UCI so the
+/// LuCI form can prefill instead of showing empty boxes.
+pub fn current_config<P: Platform>(platform: &P) -> Result<ProvisionConfig> {
+    let mut cfg = ProvisionConfig::default();
+
+    if let Ok(bytes) = platform.read_file(PON_CONFIG) {
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        if let Ok(pon) = UciConfig::parse(&text) {
+            if let Some(line) = pon.sections.iter().find(|s| s.kind == "xpon") {
+                cfg.serial_number = line.get_option("serial_number").unwrap_or("").to_string();
+                cfg.uplink = line.get_option("device").unwrap_or(DEFAULT_UPLINK).to_string();
+                cfg.mode = line.get_option("mode").unwrap_or("").to_string();
+            }
+            // Identity lives in omci (GPON) and oam (EPON); prefer whichever
+            // has a non-empty LOID, then fill remaining gaps from the other.
+            let mut fill = |section: &crate::uci::UciSection| {
+                let pick = |key: &str| section.get_option(key).unwrap_or("").to_string();
+                if cfg.loid.is_empty() {
+                    cfg.loid = pick("loid");
+                }
+                if cfg.loid_password.is_empty() {
+                    cfg.loid_password = pick("loid_password");
+                }
+                if cfg.equipment_id.is_empty() {
+                    cfg.equipment_id = pick("equipment_id");
+                }
+                if cfg.model.is_empty() {
+                    cfg.model = pick("model");
+                }
+                if cfg.hardware_version.is_empty() {
+                    cfg.hardware_version = pick("hardware_version");
+                }
+                if cfg.software_version.is_empty() {
+                    cfg.software_version = pick("software_version");
+                }
+            };
+            for kind in ["omci", "oam"] {
+                for section in pon.sections.iter().filter(|s| s.kind == kind) {
+                    fill(section);
+                }
+            }
+        }
+    }
+
+    if let Ok(bytes) = platform.read_file(NETWORK_CONFIG) {
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        if let Ok(network) = UciConfig::parse(&text) {
+            if let Some(wan) = network.find("interface", Some("wan")) {
+                cfg.pppoe_username = wan.get_option("username").unwrap_or("").to_string();
+                cfg.pppoe_password = wan.get_option("password").unwrap_or("").to_string();
+                if let Some(mtu) = wan.get_option("mtu") {
+                    if let Ok(v) = mtu.parse() {
+                        cfg.mtu = v;
+                    }
+                }
+                // Recover the VLAN id from the managed 802.1q device the
+                // interface points at (ct-wanup_<vid>).
+                if let Some(dev) = wan.get_option("device") {
+                    if let Some(vid) = dev.strip_prefix(&format!("{}_", SERVICE_DEVICE)) {
+                        if let Ok(v) = vid.parse() {
+                            cfg.vlan_id = v;
+                        }
+                    }
+                }
+            }
+            if cfg.vlan_id == 0 {
+                for section in network.sections.iter().filter(|s| s.kind == "device") {
+                    let name = section.effective_name().unwrap_or("");
+                    if let Some(vid) = name.strip_prefix(&format!("{}_", SERVICE_DEVICE)) {
+                        if let Ok(v) = vid.parse() {
+                            cfg.vlan_id = v;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(cfg)
 }
 
 /// Validate user input before touching any config file.

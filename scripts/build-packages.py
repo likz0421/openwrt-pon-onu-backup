@@ -20,8 +20,36 @@ import os
 import sys
 import tarfile
 
+# po2lmo 与本脚本同目录，用于把 .po 编译成 LuCI 运行时的 .lmo
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from po2lmo import parse_po, write_lmo  # noqa: E402
+
 PKG_CLI = "pon-onu-backup"
 PKG_LUCI = "luci-app-pon-onu-backup"
+
+# LuCI 从 /usr/lib/lua/luci/i18n/<domain>.<lang>.lmo 加载翻译。
+# 不同 LuCI 版本认 zh-cn / zh_Hans / zh_cn，三种命名都装上同一份目录。
+LMO_LANGS = ("zh-cn", "zh_Hans", "zh_cn")
+
+
+def build_lmo(po_path: str):
+    """Compile the Chinese .po into .lmo bytes (empty when po missing)."""
+    if not po_path or not os.path.isfile(po_path):
+        print(f"  [warn] 未找到翻译文件 {po_path}，跳过 .lmo")
+        return b""
+    entries = parse_po(po_path)
+    tmp = io.BytesIO()
+    # write_lmo 走文件，这里用临时文件保持与工具一致
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".lmo", delete=False) as fh:
+        tmp_path = fh.name
+    try:
+        write_lmo(entries, tmp_path)
+        data = open(tmp_path, "rb").read()
+    finally:
+        os.unlink(tmp_path)
+    print(f"  翻译 {po_path} -> {len(entries)} 条 .lmo ({len(data)} bytes)")
+    return data
 
 
 def tar_bytes(files, mtime=0):
@@ -89,6 +117,12 @@ def make_ipk(arch, version, release, binary, outdir):
         # 映射到此处）。放根目录 /luci-static/ 会导致浏览器 404。
         ("./www/luci-static/resources/view/pon-onu-backup/main.js", LUCI_JS, 0o644),
         ("./www/luci-static/resources/view/pon-onu-backup/style.css", LUCI_CSS, 0o644),
+    ] + [
+        # 中文翻译：.po 必须编译成 .lmo 并装到 LuCI 的 i18n 目录，
+        # 否则界面回退英文（.po 本身不会被 LuCI 加载）。
+        (f"./usr/lib/lua/luci/i18n/{PKG_LUCI}.{lang}.lmo", LMO_BYTES, 0o644)
+        for lang in LMO_LANGS
+        if LMO_BYTES
     ])
 
     # 资产名带架构，便于 install.sh 用 DISTRIB_ARCH 匹配（包内 Architecture
@@ -124,6 +158,16 @@ def load_injected():
 
 
 IDENTITY_HELPER, DEFAULT_CONFIG, MENU_JSON, ACL_JSON, LUCI_JS, LUCI_CSS = load_injected()
+
+# 翻译源：优先环境变量，其次仓库默认路径（从仓库根目录调用时可用）
+_PO_CANDIDATES = [
+    os.environ.get("LUCI_PO", ""),
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                 "luci-app-pon-onu-backup", "po", "zh_Hans", "pon-onu-backup.po"),
+    "luci-app-pon-onu-backup/po/zh_Hans/pon-onu-backup.po",
+]
+_PO_PATH = next((p for p in _PO_CANDIDATES if p and os.path.isfile(p)), "")
+LMO_BYTES = build_lmo(_PO_PATH)
 
 
 def self_verify(outdir, names):
