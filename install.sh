@@ -142,15 +142,31 @@ if [ "$PKG_MANAGER" = "apk" ]; then PKG_EXT=apk; else PKG_EXT=ipk; fi
 
 command -v wget >/dev/null 2>&1 || die "缺少 wget，请先安装：apk add wget 或 opkg install wget"
 
+# apk-tools 3.x 提供全局 --no-network：安装本地包时禁止联网刷新仓库索引。
+# 不加的话，apk 在 add/del 后重建 world 时会去拉 immortalwrt 的 packages.adb，
+# 在断网/慢网设备上报一堆 "wget: exited with error 8 / unexpected end of file"，
+# 既吵又慢——而本地包安装根本不需要碰远程源。
+# 旧版 apk（v2）无此选项，运行时探测后降级。
+APK_NO_NET=""
+if [ "$PKG_MANAGER" = "apk" ] && apk --help 2>&1 | grep -q -- '--no-network'; then
+	APK_NO_NET="--no-network"
+fi
+
 pkg_install_cmd() {
 	if [ "$PKG_MANAGER" = "apk" ]; then
-		apk add --allow-untrusted "$1"
+		# shellcheck disable=SC2086
+		apk $APK_NO_NET add --allow-untrusted "$1"
 	else
 		opkg install --force-reinstall "$1"
 	fi
 }
 pkg_remove() {
-	if [ "$PKG_MANAGER" = "apk" ]; then apk del "$1"; else opkg remove "$1"; fi
+	if [ "$PKG_MANAGER" = "apk" ]; then
+		# shellcheck disable=SC2086
+		apk $APK_NO_NET del "$1"
+	else
+		opkg remove "$1"
+	fi
 }
 pkg_list_installed() {
 	if [ "$PKG_MANAGER" = "apk" ]; then
@@ -422,6 +438,16 @@ do_install() {
 		info "安装 $(basename "$p") ..."
 		pkg_install_cmd "$p" || die "安装失败：$(basename "$p")"
 	done
+
+	# 兜底自愈：旧版 apk 包里的 pon-onu-backup-identity 没有执行位（源是 644，
+	# 打包时 chmod -R a+rX 不会补上），导致备份报 Permission denied。
+	# 新版包已修复，但这里再强制一次，确保从任何旧包升级过来都能立即用。
+	if [ -f "$IDENTITY_HELPER" ]; then
+		chmod 755 "$IDENTITY_HELPER" 2>/dev/null || warn "无法设置 $IDENTITY_HELPER 执行权限，备份身份镜像可能失败（可用 --skip-identity 只备份配置）"
+	fi
+	if [ -x /usr/sbin/pon-onu-backup ] || [ -f /usr/sbin/pon-onu-backup ]; then
+		chmod 755 /usr/sbin/pon-onu-backup 2>/dev/null || true
+	fi
 	log 安装 "安装完成。LuCI 菜单：网络 → PON/ONU 备份管理；CLI：pon-onu-backup status"
 }
 

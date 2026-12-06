@@ -98,7 +98,14 @@ function formatDate(epoch) {
 }
 
 function notify(message, type) {
-	ui.addNotification(null, E('p', {}, message), type || 'info');
+	// 用限时通知：几秒后自动淡出关闭，不再需要手动点 Dismiss。
+	// 用 addNotification 的通知会一直挂在页面顶部，用户以为弹窗卡住了。
+	var node;
+	if (typeof ui.addTimeLimitedNotification === 'function')
+		node = ui.addTimeLimitedNotification(null, E('p', {}, message), 5000, type || 'info');
+	else
+		node = ui.addNotification(null, E('p', {}, message), type || 'info');
+	return node;
 }
 
 function busy(button, state) {

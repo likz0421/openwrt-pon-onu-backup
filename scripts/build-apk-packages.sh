@@ -38,6 +38,11 @@ rm -rf /tmp/pcli && mkdir -p /tmp/pcli/usr/sbin /tmp/pcli/usr/libexec /tmp/pcli/
 cp "$WS/pon-onu-backup/src/target/$TARGET/release/pon-onu-backup" /tmp/pcli/usr/sbin/
 cp "$WS/pon-onu-backup/files/pon-onu-backup-identity" /tmp/pcli/usr/libexec/
 cp "$WS/pon-onu-backup/files/pon-onu-backup.config" /tmp/pcli/etc/config/pon-onu-backup
+# 关键：两个可执行文件必须显式 755。源文件 pon-onu-backup-identity 是 644，
+# 而 `chmod -R a+rX` 的 X 只对目录或已带执行位的文件生效——会漏掉它，
+# 导致备份时报 "Permission denied (os error 13)"。ipk 打包器显式设了 0o755，apk 必须对齐。
+chmod 755 /tmp/pcli/usr/sbin/pon-onu-backup /tmp/pcli/usr/libexec/pon-onu-backup-identity
+chmod 644 /tmp/pcli/etc/config/pon-onu-backup
 chmod -R a+rX /tmp/pcli
 
 # LuCI payload
