@@ -44,6 +44,13 @@ cp "$WS/pon-onu-backup/files/pon-onu-backup.config" /tmp/pcli/etc/config/pon-onu
 chmod 755 /tmp/pcli/usr/sbin/pon-onu-backup /tmp/pcli/usr/libexec/pon-onu-backup-identity
 chmod 644 /tmp/pcli/etc/config/pon-onu-backup
 chmod -R a+rX /tmp/pcli
+# 自检：身份 helper 必须可执行，否则备份会报 Permission denied（os error 13）
+[ -x /tmp/pcli/usr/libexec/pon-onu-backup-identity ] || {
+	echo "FATAL: identity helper is not executable" >&2; exit 1;
+}
+[ -x /tmp/pcli/usr/sbin/pon-onu-backup ] || {
+	echo "FATAL: CLI binary is not executable" >&2; exit 1;
+}
 
 # LuCI payload
 # 关键：OpenWrt 官方 LuCI 包把 JS 放在 /www/luci-static/resources/view/...，
