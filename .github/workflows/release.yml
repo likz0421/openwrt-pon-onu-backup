@@ -32,6 +32,17 @@ jobs:
             rust_target: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve version from tag
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then TAG="${{ github.event.inputs.tag }}"; else TAG="${GITHUB_REF#refs/tags/}"; fi
+          NUM="${TAG#v}"
+          echo "num=$NUM" >> "$GITHUB_OUTPUT"
+          # 关键：让二进制内的 TOOL_VERSION、包名版本与 Release tag 三者一致。
+          # 否则 CLI 永远报 1.0.0，update check 会永远提示"有新版本"并反复重装。
+          sed -i "s/^version = .*/version = \"$NUM\"/" pon-onu-backup/src/Cargo.toml
+          (cd pon-onu-backup/src && cargo update -p pon-onu-backup --offline 2>/dev/null || true)
+          echo "synced version to $NUM"
       - name: Install Rust + cross
         run: |
           rustup toolchain install stable --profile minimal
@@ -53,7 +64,7 @@ jobs:
           mkdir -p artifacts
           PACKAGE_ASSETS_DIR=/tmp/assets python3 scripts/build-packages.py \
             --bin pon-onu-backup/src/target/${{ matrix.rust_target }}/release/pon-onu-backup \
-            --arch ${{ matrix.arch }} --version 1.0.0 --release 1 \
+            --arch ${{ matrix.arch }} --version ${{ steps.ver.outputs.num }} --release 1 \
             --outdir artifacts
       - uses: actions/upload-artifact@v4
         with:
@@ -74,6 +85,15 @@ jobs:
             rust_target: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve version from tag
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then TAG="${{ github.event.inputs.tag }}"; else TAG="${GITHUB_REF#refs/tags/}"; fi
+          NUM="${TAG#v}"
+          echo "num=$NUM" >> "$GITHUB_OUTPUT"
+          sed -i "s/^version = .*/version = \"$NUM\"/" pon-onu-backup/src/Cargo.toml
+          (cd pon-onu-backup/src && cargo update -p pon-onu-backup --offline 2>/dev/null || true)
+          echo "synced version to $NUM"
       - name: Install Rust + cross
         run: |
           rustup toolchain install stable --profile minimal
@@ -91,6 +111,7 @@ jobs:
           docker run --rm \
             -e ARCH="${{ matrix.arch }}" \
             -e TARGET="${{ matrix.rust_target }}" \
+            -e VERSION="${{ steps.ver.outputs.num }}" \
             -e WS=/ws -e OUT=/ws/artifacts \
             -v "$PWD":/ws \
             alpine:edge sh /ws/scripts/build-apk-packages.sh

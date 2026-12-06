@@ -21,17 +21,19 @@ pub const UPDATE_DIR: &str = "/tmp/pon-onu-backup/update";
 
 /// Mirrors for `api.github.com` (release metadata). Comma/space separated.
 /// Overridable via `option mirror` in `/etc/config/pon-onu-backup`.
+/// Order matches install.sh: fastest/most complete first, ghproxy.net last
+/// (it has been observed to truncate downloads).
 pub const DEFAULT_API_MIRRORS: &str = concat!(
-    "https://ghproxy.net/https://api.github.com/,",
+    "https://gh-proxy.com/https://api.github.com/,",
     "https://ghfast.top/https://api.github.com/,",
-    "https://gh-proxy.com/https://api.github.com/"
+    "https://ghproxy.net/https://api.github.com/"
 );
 /// Mirrors for `github.com` (release asset downloads).
 pub const DEFAULT_DOWNLOAD_MIRRORS: &str = concat!(
-    "https://ghproxy.net/https://github.com/,",
-    "https://ghfast.top/https://github.com/,",
     "https://gh-proxy.com/https://github.com/,",
-    "https://github.moeyy.xyz/https://github.com/"
+    "https://ghfast.top/https://github.com/,",
+    "https://github.moeyy.xyz/https://github.com/,",
+    "https://ghproxy.net/https://github.com/"
 );
 
 /// Package manager in use on the device.

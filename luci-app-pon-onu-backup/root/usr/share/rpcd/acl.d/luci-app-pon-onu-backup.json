@@ -10,6 +10,7 @@
 				"/usr/sbin/pon-onu-backup": [ "exec" ],
 				"/usr/sbin/pon-onu-backup status": [ "exec" ],
 				"/usr/sbin/pon-onu-backup list": [ "exec" ],
+				"/usr/sbin/pon-onu-backup config show": [ "exec" ],
 				"/usr/sbin/pon-onu-backup link status": [ "exec" ],
 				"/usr/sbin/pon-onu-backup update check": [ "exec" ],
 				"/usr/sbin/pon-onu-backup update check *": [ "exec" ],

@@ -89,7 +89,8 @@ fn usage() -> ExitCode {
          pon-onu-backup diagnose\n  \
          pon-onu-backup update check [--repo owner/repo]\n  \
          pon-onu-backup update install [--repo owner/repo]\n  \
-         pon-onu-backup status"
+         pon-onu-backup status\n  \
+         pon-onu-backup --version"
     );
     ExitCode::FAILURE
 }
@@ -116,6 +117,10 @@ fn run(args: &[String]) -> Result<ExitCode> {
     let (positional, options) = parse_args(&args[1..]);
 
     match command {
+        "--version" | "version" => {
+            println!("{}", TOOL_VERSION);
+            Ok(ExitCode::SUCCESS)
+        }
         "backup" => cmd_backup(&platform, &options),
         "restore" => cmd_restore(&platform, &positional, &options),
         "list" => cmd_list(&platform, &options),

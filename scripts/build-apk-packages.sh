@@ -12,6 +12,9 @@ WS="${WS:-/ws}"
 ARCH="${ARCH:?need ARCH}"
 TARGET="${TARGET:?need TARGET}"
 OUT="${OUT:-$WS/out}"
+# 包版本由 CI 从 Release tag 注入；本地默认 1.0.0。
+# 与 Cargo.toml / ipk 打包脚本保持一致，避免 CLI 报的版本与包名不符。
+VERSION="${VERSION:-1.0.0}"
 
 # Alpine edge 源（apk-tools 3.x 自带 mkpkg）。可用 APK_REPO_BASE 覆盖。
 REPO_BASE="${APK_REPO_BASE:-https://dl-cdn.alpinelinux.org/alpine}"
@@ -66,22 +69,22 @@ mkdir -p "$OUT"
 # 生成 CLI 包（v3）
 apk mkpkg \
 	--info "name:pon-onu-backup" \
-	--info "version:1.0.0" \
+	--info "version:$VERSION" \
 	--info "description:PON/ONU one-click manager, backup and restore" \
 	--info "arch:$ARCH" \
 	--info "license:GPL-2.0-only" \
 	--files /tmp/pcli \
-	--output "$OUT/pon-onu-backup-1.0.0-$ARCH.apk"
+	--output "$OUT/pon-onu-backup-$VERSION-$ARCH.apk"
 
 # 生成 LuCI 包（v3）：纯配置文件，与架构无关但仍带架构名便于按资产匹配
 apk mkpkg \
 	--info "name:luci-app-pon-onu-backup" \
-	--info "version:1.0.0" \
+	--info "version:$VERSION" \
 	--info "description:LuCI web interface for pon-onu-backup" \
 	--info "arch:$ARCH" \
 	--info "license:GPL-2.0-only" \
 	--files /tmp/pluci \
-	--output "$OUT/luci-app-pon-onu-backup-1.0.0-$ARCH.apk"
+	--output "$OUT/luci-app-pon-onu-backup-$VERSION-$ARCH.apk"
 
 echo "=== apk 产物 ==="
 find "$OUT" -name '*.apk' -exec ls -lh {} \;
