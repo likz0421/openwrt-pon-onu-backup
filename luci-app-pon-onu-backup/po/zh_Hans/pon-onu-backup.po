@@ -272,6 +272,9 @@ msgstr "刷新失败：%s"
 msgid "Refresh status"
 msgstr "刷新状态"
 
+msgid "Reading live link status..."
+msgstr "正在读取链路状态..."
+
 msgid "Restart PON link"
 msgstr "重启 PON 链路"
 

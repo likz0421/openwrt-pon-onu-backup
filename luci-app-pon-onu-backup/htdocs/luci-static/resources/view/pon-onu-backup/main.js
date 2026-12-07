@@ -276,22 +276,22 @@ function statusRows(detail, status) {
 
 return view.extend({
 	load: function() {
-		// 只做本地命令：status / link status / list / config show 都是毫秒级。
-		// 关键：绝不在页面加载时执行 `update check`——它会联网访问 GitHub API
-		// 并逐个尝试镜像，慢网/离线设备上耗时数十秒，触发 LuCI 的
-		// "XHR request timed out" 弹窗，整页像坏了一样。改为点按钮才检查。
+		// 只保留毫秒级且不依赖 PON 链路的本地命令。
+		// 关键教训：绝不在 load() 里放任何可能慢/卡的命令——
+		//  * update check 会联网，慢网会触发 XHR 超时；
+		//  * link status 调用 ponctl/pondctl，PON 未就绪时驱动会阻塞几十秒。
+		// 这类命令一律改成页面渲染后异步填充（见 render 末尾的异步 link status），
+		// 否则整页一直停在"正在加载视图"，直到最慢的那个请求返回。
 		return Promise.all([
 			run([ 'status' ]),
-			// link status 依赖设备上的 ponctl/pondctl；它们若卡住不应阻塞整页
-			optional([ 'link', 'status' ], { detail: null }),
 			run([ 'list' ]),
 			optional([ 'config', 'show' ], {})
 		]).then(function(results) {
 			return {
 				status: results[0],
-				detail: results[1] && results[1].detail,
-				list: results[2],
-				prov: results[3] || {},
+				detail: null,
+				list: results[1],
+				prov: results[2] || {},
 				update: null
 			};
 		});
@@ -412,6 +412,20 @@ return view.extend({
 				])
 			])
 		]);
+
+		// 页面已经渲染完成，再异步拉取 link status。PON 未就绪时 ponctl
+		// 可能阻塞，这样不会拖住整页"正在加载视图"；状态表格稍后自行刷新。
+		// setTimeout(0) 确保 DOM 已被 LuCI 挂载后再取元素。
+		setTimeout(function() {
+			var container = document.getElementById('pon-live-status');
+			if (!container)
+				return;
+			dom.content(container, E('p', { 'class': 'cbi-section-descr' }, _('Reading live link status...')));
+			optional([ 'link', 'status' ], { detail: null }).then(function(reply) {
+				var detail = reply && reply.detail;
+				dom.content(container, statusRows(detail, state.status || {}));
+			});
+		}, 0);
 	},
 
 	/* ------------------------------ provisioning form ------------------- */
